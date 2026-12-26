@@ -55,11 +55,11 @@ export function useLyrics(player: Playback, online: boolean, visible: boolean, p
   useEffect(() => { setOffset(Number(read('offset:' + key)) || 0) }, [key])
   useEffect(() => { choose(previous => previous?.key === key ? previous : null) }, [key])
   useEffect(() => {
+    if (!title) { set({key, status:'off'}); return }
     if (fake) { set({key, text:sampleLyrics, status:'ready'}); return }
-    const local = title && read(key)
+    const local = read(key)
     if (local) { set({key, text:local, status:'ready', local:true}); return }
     if (choice?.key === key) { set({...choice, picked:true, status:'ready'}); return }
-    if (!title) { set({key, status:'none', msg:'Приложение не передало название песни'}); return }
     const stored = read('lrclib:' + key)
     const entry = cachedEntry(stored)
     if (entry?.picked) { set({...entry, key, status:'ready'}); return }
@@ -114,8 +114,8 @@ export function useLyrics(player: Playback, online: boolean, visible: boolean, p
   }
   return { ...data, sheet, offset, importFile,
     pick(item: Choice) {
-      if (current.current !== key || fake) return
-      if (title) cache(key, {...item, picked:true})
+      if (current.current !== key || fake || !title) return
+      cache(key, {...item, picked:true})
       choose({...item, key})
     },
     changeOffset(value: number) {
@@ -142,10 +142,10 @@ export function TextPrompt({ lyrics, enable, load, find }: {
       : status === 'instrumental' ? 'В LRCLIB трек отмечен как инструментальный.' : '')}</p>
     <div>
       {status === 'off' && <GlassButton onClick={enable} size="lg">Включить поиск</GlassButton>}
-      {(status === 'error' || (status === 'none' && !msg)) &&
+      {(status === 'error' || status === 'none') &&
         <GlassButton onClick={lyrics.reload} icon={<RotateCcw/>}>Повторить</GlassButton>}
       <button className="import-link" onClick={find}><Search/>Найти вручную</button>
-      {status !== 'loading' && !(status === 'none' && msg) &&
+      {status !== 'loading' &&
         <button className="import-link" onClick={load}><FileUp/>Открыть файл</button>}
     </div>
   </section>
@@ -227,7 +227,6 @@ export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Pla
     </div>
     {browsing && <button className="follow" onClick={() => browse(false)}>
       <ArrowDownToLine size={17}/>К текущей строке</button>}
-    {!auto && <small>{!media ? 'Чтение без воспроизведения' :
-      sheet.timed ? 'Источник не передаёт позицию трека' : 'Текст без синхронизации'}</small>}
+    {!auto && <small>{sheet.timed ? 'Источник не передаёт позицию трека' : 'Текст без синхронизации'}</small>}
   </section>
 }

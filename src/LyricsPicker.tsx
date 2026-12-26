@@ -4,14 +4,13 @@ import { GlassButton } from './components/liquid-glass/glass-button'
 import { fetchPlain, findRecordings, normalizeSong, readRecording, timing, type LyricsPriority, type Recording, type Song } from './lyrics'
 import type { Choice } from './SongText'
 
-const empty = {title:'', artist:'', album:'', duration:0}
 const clock = (s: number) => !s ? '' : Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0')
 const kind = ['', 'Без меток', 'По строкам', 'По словам']
 
 export function LyricsPicker({song, priority, pick, close}: {
-  song: Song | null; priority: LyricsPriority; pick: (item: Choice) => void; close: () => void
+  song: Song; priority: LyricsPriority; pick: (item: Choice) => void; close: () => void
 }) {
-  const [initial] = useState(() => normalizeSong(song || empty))
+  const [initial] = useState(() => normalizeSong(song))
   const [title, setTitle] = useState(initial.title)
   const [artist, setArtist] = useState(initial.artist)
   const [matches, results] = useState<Recording[]>([])

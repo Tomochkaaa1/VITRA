@@ -47,7 +47,9 @@ function position(s: Snapshot) {
 
 export function useMedia(full: boolean, example = false, inert = false, onlineArt = false) {
   const fake = example || !native
-  const [media, setMedia] = useState<Snapshot | null>(null)
+  // An outstanding first read should not flash the idle screen over a loaded track.
+  const [snapshot, setMedia] = useState<Snapshot | null>()
+  const media = snapshot ?? null
   const [error, setError] = useState(false)
   const [now, setNow] = useState(0)
   const refresh = useRef<() => void>(() => {})
@@ -56,7 +58,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   useEffect(() => {
     let alive = true, timer = 0, serial = 0
     setError(false)
-    setMedia(null)
+    setMedia(undefined)
     if (fake) {
       setMedia({ ...demo, playing: !inert, stamp: performance.now() })
       return
@@ -70,10 +72,12 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       try {
         const next = await invoke<Media | null>('media_state')
         if (!alive || ticket !== serial || busy.current === 'seek') return
-        setMedia(next ? { ...next, stamp: performance.now() } : null)
+        // A media app may keep an empty session open between songs.
+        const track = next?.title?.trim() ? { ...next, stamp: performance.now() } : null
+        setMedia(track)
         setError(false)
         errors = 0
-        if (!next) delay = 2000
+        if (!track && !full) delay = 2000
       } catch {
         if (alive && ticket === serial && ++errors >= 2) {
           setMedia(null)
@@ -136,6 +140,6 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       report('Приложение не выполнило команду. Проверьте активный плеер Windows.')
     } finally { busy.current = null }
   }
-  return { media, ...artwork, error, now, act, identity, fake }
+  return { media, pending:snapshot === undefined, ...artwork, error, now, act, identity, fake }
 }
 export type Playback = ReturnType<typeof useMedia>

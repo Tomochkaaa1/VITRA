@@ -21,7 +21,7 @@ const yaml = [
   '- text: Следующая строка','  start_ms: 31000',
 ].join('\n')
 const csp = JSON.parse(await fs.readFile('src-tauri/tauri.conf.json','utf8')).app.security.csp
-async function surface(hash, width, height, live = true, priority = 'lines') {
+async function surface(hash, width, height, live = true, priority = 'lines', idle = false) {
   const page = await browser.newPage({viewport:{width,height}, reducedMotion:'reduce', hasTouch:true})
   page.setDefaultTimeout(7500)
   page.on('pageerror', err => errors.push(String(err)))
@@ -73,12 +73,13 @@ async function surface(hash, width, height, live = true, priority = 'lines') {
     }
     return route.abort()
   })
-  if (live) await page.addInitScript(({hash,png,priority})=>{
+  if (live) await page.addInitScript(({hash,png,priority,idle})=>{
     window.isTauri = true
     window.calls=[]
     window.volume={level:68, muted:false}
-    window.track = {source:'Spotify.exe',title:'На краю лета',artist:'VITRA',album:'Вода',duration:96,position:26,
+    window.sample = {source:'Spotify.exe',title:'На краю лета',artist:'VITRA',album:'Вода',duration:96,position:26,
       playing:false,rate:1,shuffle:false,repeat:0,can:{toggle:true,seek:true,next:true,previous:true,repeat:true,shuffle:true}}
+    window.track = idle ? null : structuredClone(window.sample)
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
     window.__TAURI_INTERNALS__={ metadata:{currentWindow:{label:hash},currentWebview:{label:hash}}, transformCallback:()=>1,
       invoke: async (method,args) => {
@@ -87,7 +88,10 @@ async function surface(hash, width, height, live = true, priority = 'lines') {
           return args.defaults
         }
         if(method==='change' && args.changes.lyricsPriority)localStorage.setItem('mockPriority',args.changes.lyricsPriority)
-        if(method==='media_state')return structuredClone(window.track)
+        if(method==='media_state'){
+          if (window.accessDenied) throw Error('Access denied')
+          return structuredClone(window.track)
+        }
         if(method==='media_volume'){
           if(args.source!==window.track.source)throw Error('wrong source')
           if(args.target){
@@ -110,14 +114,42 @@ async function surface(hash, width, height, live = true, priority = 'lines') {
         }
         window.calls.push({method,args})
       }}
-  },{hash,png,priority})
+  },{hash,png,priority,idle})
   await page.goto(origin+'/#'+hash)
   return page
 }
 const btn=(page,name)=>page.getByRole('button',{name,exact:true})
 const calls=(page,method)=>page.evaluate(method=>window.calls.filter(v=>v.method===method).map(v=>v.args),method)
+const setTrack=(page,patch)=>page.evaluate(patch=>{
+  window.track=patch && {...window.sample,...patch}
+  window.dispatchEvent(new Event('focus'))
+},patch)
+async function checkIdle(page) {
+  await page.locator('.no-session .idle-player').waitFor()
+  assert.equal(await page.locator('.split,.solo,.full-lyrics,.source-name,.player-body,.sleeve,.record-label,.playback,.text-prompt,.song-text,.choose-art,.choose-sync,.offset,input[type=file],dialog').count(),0)
+  for (const name of ['Текст песни','Фулл текст','Найти текст','Найти вручную','Открыть LRC или TXT','Обложка трека'])
+    assert.equal(await btn(page,name).count(),0)
+  assert.doesNotMatch(await page.locator('.music-stage').innerText(),/Текст не найден|Текст недоступен|Ищем текст|Без слов|не передало название/)
+}
 try {
-  const setup=await surface('player',1280,720,true,null)
+  const setup=await surface('player',1280,720,true,null,true)
+  await checkIdle(setup)
+  await setup.evaluate(()=>document.fonts.ready)
+  for(const [width,height] of [[1440,900],[800,520],[390,844],[320,568],[1280,720]]){
+    await setup.setViewportSize({width,height})
+    const box=await setup.locator('.idle-player').boundingBox()
+    assert(Math.abs(box.x+box.width/2-width/2)<2 && Math.abs(box.y+box.height/2-height/2)<2)
+    assert(box.y>60 && box.x>=0 && box.x+box.width<=width)
+    if(process.env.VITRA_PREVIEWS)await setup.screenshot({path:'.tools/idle-'+width+'.png'})
+  }
+  await btn(setup,'Настройки плеера').click()
+  await setup.locator('.text-menu').waitFor()
+  await checkIdle(setup)
+  await setup.keyboard.press('Escape')
+  await setup.keyboard.press('f')
+  await setup.keyboard.press('ArrowRight')
+  await checkIdle(setup)
+  await setTrack(setup,{})
   const dialog=setup.getByRole('dialog',{name:'Как подсвечивать текст?'})
   await dialog.waitFor()
   assert(await setup.getByRole('radio',{name:'По словам'}).isChecked())
@@ -139,6 +171,8 @@ try {
   await dialog.waitFor({state:'hidden'})
   await setup.waitForFunction(()=>localStorage.getItem('mockPriority')==='lines')
   await setup.reload()
+  await checkIdle(setup)
+  await setTrack(setup,{})
   await btn(setup,'Включить поиск').waitFor()
   assert.equal(await dialog.count(),0)
   assert.equal(requests.length+manualRequests.length,0)
@@ -320,9 +354,9 @@ try {
   await btn(m,'Настройки плеера').click()
   await btn(m,'Сбросить выбор').click()
   await btn(m,'Включить поиск').waitFor()
-  await m.evaluate(()=>{window.track=null;window.dispatchEvent(new Event('focus'))})
-  await m.getByText('Что послушаем?').waitFor()
-  await btn(m,'Найти текст').click()
+  await btn(m,'Найти вручную').click()
+  await m.getByLabel('Исполнитель',{exact:true}).fill('')
+  await m.getByLabel('Песня',{exact:true}).fill('')
   assert(await btn(m,'Найти').isDisabled())
   assert(await btn(m,'Текст с lyrics.ovh').isDisabled())
   await m.getByLabel('Песня',{exact:true}).fill('Пусто')
@@ -330,30 +364,49 @@ try {
   await m.getByText(/ничего не нашлось/).waitFor()
   await m.getByLabel('Песня',{exact:true}).fill('На краю лета')
   await btn(m,'Найти').click()
-  await m.getByText('По словам',{exact:true}).click()
-  await m.getByText('Чтение без воспроизведения').waitFor()
-  assert.equal(await m.locator('.record-label strong').textContent(),record.trackName)
-  assert.equal(await m.locator('.verse .current').count(),0)
-  await m.keyboard.press('f')
-  await m.locator('.full-lyrics.no-session .verse.plain').waitFor()
-  await m.keyboard.press('Escape')
-  assert.equal((await calls(m,'plugin:window|close')).length,0)
-  await btn(m,'Найти текст').click()
-  await m.getByLabel('Исполнитель',{exact:true}).fill('')
+  await m.getByText('По словам',{exact:true}).waitFor()
   await m.getByLabel('Песня',{exact:true}).fill('Медленно')
   const sent=m.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='Медленно')
   await btn(m,'Найти').click()
   await sent
-  await m.evaluate(()=>{window.track={source:'YandexMusic.exe',artist:'Группа',title:'Новая песня',album:'Вода',
-    duration:123,position:30,playing:false,can:{}};window.dispatchEvent(new Event('focus'))})
-  await m.getByRole('dialog').waitFor({state:'hidden'})
+  await setTrack(m,null)
+  await checkIdle(m)
+  await m.emulateMedia({reducedMotion:'no-preference'})
+  await m.evaluate(()=>{
+    window.appearances=[]
+    document.addEventListener('animationstart',e=>window.appearances.push(e.animationName))
+    window.track={...window.sample,source:'YandexMusic.exe',artist:'Группа',title:'Новая песня',duration:123}
+  })
+  // The idle poll alone must restore the player, without focus or a user click.
   await btn(m,'Включить поиск').waitFor()
-  await m.waitForTimeout(1400)
+  await m.waitForFunction(()=>window.appearances.includes('track-in') && window.appearances.includes('tools-in'))
+  await btn(m,'Воспроизвести').waitFor()
+  await m.waitForFunction(()=>!document.querySelector('.player-body').getAnimations().length)
   assert.equal(await m.locator('.record-label strong').textContent(),'Новая песня')
   assert.equal(await m.locator('.song-line').count(),0)
   assert.equal(manualRequests.filter(r=>r.hostname==='api.lyrics.ovh').length,1)
+  await btn(m,'Настройки плеера').click()
+  await btn(m,'Найти текст').waitFor()
+  await setTrack(m,{title:'  '})
+  await checkIdle(m)
+  await m.keyboard.press('Escape')
+  await m.emulateMedia({reducedMotion:'reduce'})
+  await setTrack(m,{})
+  await btn(m,'Текст песни').click()
+  await setTrack(m,null)
+  await checkIdle(m)
+  await m.evaluate(()=>{window.accessDenied=true;window.dispatchEvent(new Event('focus'))})
+  await m.getByText('Нет доступа к музыке').waitFor()
+  await checkIdle(m)
+  await m.evaluate(()=>{window.accessDenied=false})
+  await setTrack(m,{playing:true})
+  await btn(m,'Пауза').waitFor()
+  assert.equal(await m.locator('.solo .player-body').evaluate(el=>el.getAnimations().length),0)
+  assert.equal(await m.locator('.text-prompt').count(),0)
+  await btn(m,'Текст песни').click()
+  await btn(m,'Включить поиск').waitFor()
   await m.close()
-  console.log('PASS manual choice, dialog sizes, word highlighting, cache, reset, lyrics.ovh opt-in, offline reading, track change')
+  console.log('PASS manual choice, dialog sizes, highlighting, cache, idle polling, motion, access errors, track change')
   const w = await surface('music',364,148)
   await btn(w,'Воспроизвести').waitFor()
   const bar = w.locator('.mini-progress')
@@ -418,6 +471,12 @@ try {
     assert.equal((await seeks()).length,count+1)
     assert(Math.abs((await seeks()).at(-1).at-48)<1)
   }
+  await setTrack(w,null)
+  await w.locator('.resting .mini-invite').waitFor()
+  assert.equal(await w.locator('.mini-progress,.transport,.mini-cover').count(),0)
+  if(process.env.VITRA_PREVIEWS)await w.screenshot({path:'.tools/idle-mini.png'})
+  await setTrack(w,{})
+  await btn(w,'Воспроизвести').waitFor()
   await w.close()
   console.log('PASS desktop open, drag, compact controls, seek, time hint, disabled sources, sizes')
   const ya=await surface('player',1920,1080)
@@ -634,6 +693,13 @@ try {
   assert.equal(await middleRow(),reading)
   await btn(f,'Текст песни').click()
   assert.equal(await middleRow(),reading)
+  await expand.click()
+  await f.locator('.full-lyrics').waitFor()
+  await setTrack(f,null)
+  await checkIdle(f)
+  await setTrack(f,{})
+  await f.locator('.split .verse.plain').waitFor()
+  assert.equal(await expand.getAttribute('aria-pressed'),'false')
   await f.close()
   console.log('PASS full lyrics, layout, motion reversal, seek, Esc and reading position')
   const web = await surface('player',1366,768,false)

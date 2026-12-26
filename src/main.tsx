@@ -537,7 +537,7 @@ function SettingsView() {
         </div>
         <div className="group">
           <div className="row">
-            VITRA 0.2.17
+            VITRA 0.2.18
             {native && (
               <button
                 className="pill"

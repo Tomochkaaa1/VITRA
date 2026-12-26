@@ -156,10 +156,15 @@ fn track_artist(prop: &Properties) -> String {
 pub async fn media_state(app: AppHandle) -> Result<Value> {
     on_media(app, |manager| {
         let Some(s) = current(&manager)? else {return Ok(Value::Null)};
-        let prop = s.TryGetMediaPropertiesAsync().and_then(|op| op.join()).map_err(err)?;
         let info = s.GetPlaybackInfo().map_err(err)?;
+        // Windows can retain the previous title after the source stops.
+        let status = info.PlaybackStatus().map_err(err)?;
+        if matches!(status, Status::Closed | Status::Stopped) {
+            return Ok(Value::Null);
+        }
+        let prop = s.TryGetMediaPropertiesAsync().and_then(|op| op.join()).map_err(err)?;
         let controls = info.Controls().map_err(err)?;
-        let playing = info.PlaybackStatus().map_err(err)? == Status::Playing;
+        let playing = status == Status::Playing;
         let rate = info.PlaybackRate().and_then(|r| r.Value()).ok()
             .filter(|n| n.is_finite() && *n > 0. && *n <= 8.).unwrap_or(1.);
         let (position, duration) = if let Ok(t) = s.GetTimelineProperties() {
