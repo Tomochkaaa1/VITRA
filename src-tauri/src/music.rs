@@ -330,7 +330,9 @@ mod tests {
                 .join()
                 .unwrap();
             let source = session.SourceAppUserModelId().unwrap().to_string();
-            let level = crate::volume::adjust(&source, None).unwrap();
+            let level = crate::volume::Mixer::default()
+                .adjust(source.clone(), None)
+                .unwrap();
             eprintln!("Windows media session: {source}, volume: {level:?}");
         }
     }
@@ -388,9 +390,9 @@ pub async fn media_volume(
     source: String,
     target: Option<crate::volume::Level>,
 ) -> Result<Option<crate::volume::Level>> {
-    on_media(app, move |manager| {
+    on_media(app.clone(), move |manager| {
         checked_session(&manager, &source)?;
-        crate::volume::adjust(&source, target)
+        app.state::<crate::volume::Mixer>().adjust(source, target)
     })
     .await
 }

@@ -1,12 +1,16 @@
 use crate::{files::err, Result};
 use serde::{Deserialize, Serialize};
+use std::{
+    sync::{mpsc, Mutex},
+    time::{Duration, Instant},
+};
 use windows::{
     core::Interface,
     Win32::{
         Media::Audio::{
-            eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
-            IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
-            DEVICE_STATE_ACTIVE,
+            eRender, AudioSessionState, AudioSessionStateActive, AudioSessionStateExpired,
+            IAudioSessionControl, IAudioSessionControl2, IAudioSessionManager2,
+            IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
         },
         System::Com::{CoCreateInstance, CLSCTX_ALL},
     },
@@ -23,6 +27,63 @@ use windows_sys::Win32::{
 pub struct Level {
     level: u8,
     muted: bool,
+}
+
+struct Request {
+    source: String,
+    target: Option<Level>,
+    reply: mpsc::Sender<Result<Option<Level>>>,
+}
+
+// Keep Core Audio interfaces on the MTA thread that acquired them. The thread
+// exits when the player stops polling. The next request starts a fresh one.
+#[derive(Default)]
+pub struct Mixer(Mutex<Option<mpsc::SyncSender<Request>>>);
+
+impl Mixer {
+    pub fn adjust(&self, source: String, target: Option<Level>) -> Result<Option<Level>> {
+        let (reply, result) = mpsc::channel();
+        let request = Request {
+            source,
+            target,
+            reply,
+        };
+        let mut slot = self.0.lock().map_err(err)?;
+        // A zero-capacity send can't lose a request at the idle timeout.
+        let first = match slot.as_ref() {
+            Some(worker) => worker.send(request).err().map(|closed| closed.0),
+            None => Some(request),
+        };
+        if let Some(first) = first {
+            let (tx, rx) = mpsc::sync_channel(0);
+            std::thread::Builder::new()
+                .name("vitra-volume".into())
+                .spawn(move || run(first, rx))
+                .map_err(err)?;
+            *slot = Some(tx);
+        }
+        drop(slot);
+        result.recv().map_err(err)?
+    }
+}
+
+fn run(mut request: Request, rx: mpsc::Receiver<Request>) {
+    use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+    if let Err(e) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+        let _ = request.reply.send(Err(err(e)));
+        return;
+    }
+    let mut route = Route::default();
+    loop {
+        let result = route.adjust(&request.source, request.target);
+        let _ = request.reply.send(result);
+        match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(next) => request = next,
+            Err(_) => break,
+        }
+    }
+    drop(route);
+    unsafe { RoUninitialize() };
 }
 
 fn matches_exe(source: &str, path: &str) -> bool {
@@ -77,9 +138,15 @@ fn matches_process(source: &str, pid: u32) -> bool {
     }
 }
 
-// Called on the initialized MTA worker. Check every output, including apps routed
-// to headphones. Keep an inactive match only when the player is paused.
-fn sessions(source: &str) -> windows::core::Result<Vec<ISimpleAudioVolume>> {
+struct Channel {
+    control: IAudioSessionControl,
+    volume: ISimpleAudioVolume,
+    state: AudioSessionState,
+}
+
+// Check every output, including apps routed to headphones. Keep an inactive
+// match only when there is no active session for this source.
+fn sessions(source: &str) -> windows::core::Result<Vec<Channel>> {
     let mut active = Vec::new();
     let mut idle = Vec::new();
     unsafe {
@@ -113,10 +180,15 @@ fn sessions(source: &str) -> windows::core::Result<Vec<ISimpleAudioVolume>> {
                     continue;
                 }
                 if let Ok(volume) = control.cast::<ISimpleAudioVolume>() {
+                    let channel = Channel {
+                        control,
+                        volume,
+                        state,
+                    };
                     if state == AudioSessionStateActive {
-                        active.push(volume)
+                        active.push(channel)
                     } else {
-                        idle.push(volume)
+                        idle.push(channel)
                     }
                 }
             }
@@ -130,24 +202,58 @@ fn sessions(source: &str) -> windows::core::Result<Vec<ISimpleAudioVolume>> {
     }
 }
 
-pub fn adjust(source: &str, target: Option<Level>) -> Result<Option<Level>> {
-    let channels = sessions(source).map_err(err)?;
+// Cache the route, never the level. Refresh on playback/device changes and
+// periodically to discover additional outputs without scanning every frame.
+#[derive(Default)]
+struct Route {
+    source: String,
+    channels: Vec<Channel>,
+    scanned: Option<Instant>,
+}
+
+impl Route {
+    fn adjust(&mut self, source: &str, target: Option<Level>) -> Result<Option<Level>> {
+        if self.source != source
+            || self.channels.is_empty()
+            || self
+                .scanned
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+            || self
+                .channels
+                .iter()
+                .any(|c| unsafe { c.control.GetState().ok() != Some(c.state) })
+        {
+            self.channels.clear();
+            self.channels = sessions(source).map_err(err)?;
+            self.source = source.to_owned();
+            self.scanned = Some(Instant::now());
+        }
+        let result = apply(&self.channels, target);
+        if result.is_err() {
+            self.channels.clear();
+        }
+        result
+    }
+}
+
+fn apply(channels: &[Channel], target: Option<Level>) -> Result<Option<Level>> {
     let Some(first) = channels.first() else {
         return Ok(None);
     };
     unsafe {
         if let Some(t) = target {
-            for channel in &channels {
+            for channel in channels {
                 let context = std::ptr::null();
                 channel
+                    .volume
                     .SetMasterVolume(t.level.min(100) as f32 / 100., context)
                     .map_err(err)?;
-                channel.SetMute(t.muted, context).map_err(err)?;
+                channel.volume.SetMute(t.muted, context).map_err(err)?;
             }
         }
         Ok(Some(Level {
-            level: (first.GetMasterVolume().map_err(err)? * 100.).round() as u8,
-            muted: first.GetMute().map_err(err)?.as_bool(),
+            level: (first.volume.GetMasterVolume().map_err(err)? * 100.).round() as u8,
+            muted: first.volume.GetMute().map_err(err)?.as_bool(),
         }))
     }
 }
@@ -175,7 +281,17 @@ mod tests {
                 let channel = manager.GetSimpleAudioVolume(Some(&id), 0).unwrap();
                 let path = std::env::current_exe().unwrap();
                 let source = path.to_str().unwrap();
-                let original = adjust(source, None).unwrap().unwrap();
+                let mixer = Mixer::default();
+                let original = mixer.adjust(source.into(), None).unwrap().unwrap();
+                channel.SetMasterVolume(0.42, std::ptr::null()).unwrap();
+                assert_eq!(
+                    mixer.adjust(source.into(), None).unwrap().unwrap().level,
+                    42
+                );
+                assert_eq!(
+                    mixer.adjust("missing-test-app.exe".into(), None).unwrap(),
+                    None
+                );
                 for target in [
                     Level {
                         level: 31,
@@ -187,7 +303,10 @@ mod tests {
                     },
                     original,
                 ] {
-                    assert_eq!(adjust(source, Some(target)).unwrap(), Some(target));
+                    assert_eq!(
+                        mixer.adjust(source.into(), Some(target)).unwrap(),
+                        Some(target)
+                    );
                     assert_eq!(channel.GetMute().unwrap().as_bool(), target.muted);
                     assert_eq!(
                         (channel.GetMasterVolume().unwrap() * 100.).round() as u8,

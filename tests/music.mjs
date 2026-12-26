@@ -102,6 +102,10 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
           if(args.source!==window.track.source)throw Error('wrong source')
           if(args.target){
             window.calls.push({method,args})
+            if(window.holdWrite){
+              window.holdWrite=false
+              await new Promise(resolve=>{window.releaseWrite=resolve})
+            }
             window.volume=args.target
           }
           return window.volume
@@ -293,6 +297,66 @@ try {
   await volume.hover()
   await v.mouse.wheel(0,-120)
   await v.waitForFunction(()=>window.volume.level===69)
+  // Mixer changes arrive without a focus event or a write back to Windows.
+  const writes=(await calls(v,'media_volume')).length
+  await v.evaluate(()=>{window.volume={level:18,muted:true}})
+  await btn(v,'Включить звук').waitFor()
+  assert.equal(await volume.inputValue(),'18')
+  assert.equal(await v.locator('.volume-icon [data-on=true]').count(),0)
+  assert.equal(await v.locator('.volume-control').evaluate(el=>el.getAnimations({subtree:true}).length),0)
+  assert.equal((await calls(v,'media_volume')).length,writes)
+  await v.emulateMedia({reducedMotion:'no-preference'})
+  await v.locator('.music-stage,.player-body').evaluateAll(nodes=>
+    Promise.all(nodes.flatMap(el=>el.getAnimations().map(anim=>anim.finished))))
+  await v.evaluate(()=>{window.holdWrite=true})
+  const row=await volume.boundingBox()
+  const moveTo=percent=>v.mouse.move(row.x+row.width*percent/100,row.y+row.height/2)
+  await moveTo(18)
+  await v.mouse.down()
+  await moveTo(39)
+  await v.waitForFunction(()=>window.releaseWrite!==undefined)
+  for (const percent of [75.4,109,-10,28.8,84.6]) {
+    await moveTo(percent)
+    const sample=await volume.evaluate(input=>{
+      const box=input.getBoundingClientRect()
+      const fill=input.parentElement.querySelector('.volume-fill')
+      const thumb=input.parentElement.querySelector('.volume-thumb')
+      return {value:input.valueAsNumber, end:fill.getBoundingClientRect().right-box.left,
+        center:thumb.getBoundingClientRect().left-box.left, animations:fill.getAnimations().length}
+    })
+    const expected=Math.min(100,Math.max(0,percent))
+    assert(Math.abs(sample.value-expected)<.1)
+    assert(Math.abs(sample.end-row.width*expected/100)<.5)
+    assert(Math.abs(sample.center-sample.end)<.1)
+    assert.equal(sample.animations,0)
+  }
+  assert.equal((await calls(v,'media_volume')).length,writes+1)
+  await v.mouse.up()
+  assert.equal(await volume.inputValue(),'85')
+  await v.evaluate(()=>window.releaseWrite())
+  await v.waitForFunction(()=>window.volume.level===85 && !window.volume.muted)
+  assert.equal((await calls(v,'media_volume')).length,writes+2)
+  assert.equal(await v.locator('.volume-icon [data-on=true]').count(),3)
+  // Check that a single transition is retargeted on rapid reversals, with
+  // the existing SVG paths retained rather than a succession of new icons.
+  const motion=await v.locator('.volume-control').evaluate(async el=>{
+    const fill=el.querySelector('.volume-fill'), icon=el.querySelector('.volume-icon')
+    const wave=icon.querySelector('path[data-on]')
+    for (let i=0;i<36;i++) el.dispatchEvent(new WheelEvent('wheel',{deltaY:120,cancelable:true}))
+    await new Promise(requestAnimationFrame)
+    const down=fill.getAnimations().length
+    for (let i=0;i<17;i++) el.dispatchEvent(new WheelEvent('wheel',{deltaY:-120,cancelable:true}))
+    await new Promise(requestAnimationFrame)
+    return [down,fill.getAnimations().length,icon.contains(wave),wave.isConnected]
+  })
+  assert.deepEqual(motion,[1,1,true,true])
+  await v.waitForFunction(()=>window.volume.level===47)
+  assert.equal(await v.locator('.volume-icon [data-on=true]').count(),2)
+  await v.touchscreen.tap(row.x+.2*row.width,row.y+row.height/2)
+  await v.waitForFunction(()=>window.volume.level===20)
+  assert.equal(await v.locator('.volume-icon [data-on=true]').count(),1)
+  await v.emulateMedia({reducedMotion:'reduce'})
+  console.log('PASS volume sync, coalesced writes, sub-percent dragging, reversal, touch and speaker waves')
   await btn(v,'Настройки плеера').click()
   await btn(v,'Компактный').click()
   await v.keyboard.press('Escape')
@@ -304,6 +368,13 @@ try {
   await v.waitForFunction(()=>Math.abs(window.volume.level-24)<=1)
   await volume.press('ArrowUp')
   await v.waitForFunction(()=>window.volume.level>=25)
+  await v.mouse.move(col.x+col.width/2,col.y+col.height*.75)
+  await v.mouse.down()
+  await v.mouse.move(col.x+col.width/2,col.y+col.height*.19)
+  const fill=await v.locator('.volume-fill').boundingBox()
+  assert(Math.abs(fill.y-col.y-col.height*.19)<1)
+  await v.mouse.up()
+  await v.waitForFunction(()=>window.volume.level===81)
   await v.keyboard.press('Escape')
   assert.equal(await volume.count(),0)
   await btn(v,'Фулл текст').click()

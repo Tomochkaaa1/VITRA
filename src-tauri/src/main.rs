@@ -277,6 +277,7 @@ fn main() {
         .manage(State::default())
         .manage(desktop::Network::default())
         .manage(music::Sessions::default())
+        .manage(volume::Mixer::default())
         .invoke_handler(tauri::generate_handler![
             load,
             change,
