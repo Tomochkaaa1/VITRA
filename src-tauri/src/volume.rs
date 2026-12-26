@@ -42,9 +42,14 @@ fn matches_exe(source: &str, path: &str) -> bool {
         "chrome.exe" => id.starts_with("chrome."),
         "msedge.exe" => id == "microsoft.microsoftedge.stable" || id.starts_with("msedge."),
         "firefox.exe" => id.starts_with("firefox."),
-        "яндекс музыка.exe" | "yandex music.exe" => {
-            matches!(id.as_str(), "ru.yandex.music" | "yandexmusic")
-        }
+        "яндекс музыка.exe" | "yandex music.exe" | "yandexmusic.exe" => matches!(
+            id.as_str(),
+            "ru.yandex.desktop.music"
+                | "ru.yandex.music"
+                | "yandexmusic"
+                | "yandex music"
+                | "яндекс музыка"
+        ),
         _ => false,
     }
 }
@@ -199,6 +204,16 @@ mod tests {
         assert!(matches_exe("Spotify.exe", r"C:\Apps\Spotify.EXE"));
         assert!(matches_exe("Chrome", r"C:\Apps\chrome.exe"));
         assert!(matches_exe("ru.yandex.music", r"C:\Apps\Яндекс Музыка.exe"));
+        for name in ["Яндекс Музыка.exe", "Yandex Music.exe", "YandexMusic.exe"] {
+            assert!(matches_exe("ru.yandex.desktop.music", name));
+        }
+        let browser = r"C:\Program Files\Yandex\YandexBrowser\Application\browser.exe";
+        assert!(!matches_exe("Yandex.Browser", "Яндекс Музыка.exe"));
+        assert!(!matches_exe("ru.yandex.desktop.music", browser));
+        assert!(!matches_exe(
+            "ru.yandex.desktop.music",
+            "YandexMusicHelper.exe"
+        ));
         assert!(!matches_exe("Spotify", r"C:\Spotify\SpotifyHelper.exe"));
         assert!(!matches_exe("Spotify.exe", r"C:\Apps\chrome.exe"));
         assert!(!matches_exe(r"D:\Spotify.exe", r"C:\Apps\Spotify.exe"));

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
 import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
 import { GlassButton } from './components/liquid-glass/glass-button'
-import { fetchLyrics, lineAt, parseLyrics, type Sheet } from './lyrics'
+import { fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet } from './lyrics'
 import { sampleLyrics, type Playback } from './media'
 import { report } from './model'
 
@@ -17,7 +17,9 @@ function remember(key: string, value: string) {
 
 type Status = 'off' | 'loading' | 'none' | 'ready' | 'instrumental' | 'error'
 export type Choice = {text: string; source: 'LRCLIB' | 'lyrics.ovh'; title: string; artist: string}
-type Entry = Pick<Choice, 'text' | 'source'> & Partial<Pick<Choice, 'title' | 'artist'>> & {picked?: boolean}
+type Entry = Pick<Choice, 'text' | 'source'> & Partial<Pick<Choice, 'title' | 'artist'>> & {
+  picked?: boolean; priority?: LyricsPriority; checkedAt?: number
+}
 type State = {key: string; status: Status; msg?: string; local?: boolean} & Partial<Entry>
 
 function cachedEntry(raw: string): Entry | null {
@@ -25,7 +27,8 @@ function cachedEntry(raw: string): Entry | null {
   try {
     const data = JSON.parse(raw)
     if (typeof data.text !== 'string' || !data.text || !['lyrics.ovh','LRCLIB'].includes(data.source)) return null
-    return {text:data.text, source:data.source, picked:data.picked === true, title:data.title, artist:data.artist}
+    return {text:data.text, source:data.source, picked:data.picked === true, title:data.title, artist:data.artist,
+      priority:data.priority, checkedAt:data.checkedAt}
   } catch { return null }
 }
 function cache(key: string, entry: Entry) {
@@ -38,7 +41,7 @@ function cache(key: string, entry: Entry) {
     localStorage.setItem('lrclib-recent', JSON.stringify(keys.slice(0,30)))
   } catch { /* Can still show the chosen recording for this session. */ }
 }
-export function useLyrics(player: Playback, online: boolean, visible: boolean) {
+export function useLyrics(player: Playback, online: boolean, visible: boolean, priority: LyricsPriority) {
   const { media, fake } = player
   const title = media?.title?.trim() || '', artist = media?.artist?.trim() || ''
   const album = media?.album || '', duration = Math.round(media?.duration || 0)
@@ -61,23 +64,25 @@ export function useLyrics(player: Playback, online: boolean, visible: boolean) {
     const entry = cachedEntry(stored)
     if (entry?.picked) { set({...entry, key, status:'ready'}); return }
     if (!online || !visible) { set({key, status:'off'}); return }
-    if (entry) { set({...entry, key, status:'ready'}); return }
-    // Older versions only cached line sync. Try to upgrade once, keeping the
-    // old text usable when the provider is offline or has removed a record.
-    const legacy = stored && !stored.startsWith('{') ? stored : ''
+    // Recheck older caches and new preferences without blanking the previous text.
+    const legacy = entry?.text || (stored && !stored.startsWith('{') ? stored : '')
     const restore = () => set({key, text:legacy, source:'LRCLIB', status:'ready'})
-    set({key, status:'loading'})
+    if (legacy) {
+      restore()
+      if (entry?.priority === priority && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
+    } else set({key, status:'loading'})
     let alive = true
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 11500)
     const start = setTimeout(async () => {
       try {
-        const { text, instrumental } = await fetchLyrics({title, artist, album, duration}, controller.signal)
+        const { text, instrumental } = await fetchLyrics({title, artist, album, duration}, controller.signal, priority)
         if (!alive) return
         if (text) {
           if (text.length > 200000 || !parseLyrics(text).lines.length) throw Error()
+          if (legacy && parseLyrics(legacy).timed && !parseLyrics(text).timed) return
           set({key, status:'ready', text, source:'LRCLIB'})
-          cache(key, {text, source:'LRCLIB'})
+          cache(key, {text, source:'LRCLIB', priority, checkedAt:Date.now()})
         } else if (legacy) restore()
         else set({key, status:instrumental ? 'instrumental' : 'none'})
       } catch (e) {
@@ -88,9 +93,14 @@ export function useLyrics(player: Playback, online: boolean, visible: boolean) {
       } finally { clearTimeout(timeout) }
     }, 420)
     return () => { alive = false; clearTimeout(start); clearTimeout(timeout); controller.abort() }
-  }, [key, title, artist, album, duration, online, visible, revision, fake, choice])
+  }, [key, title, artist, album, duration, online, visible, revision, fake, choice, priority])
   const data = state.key === key ? state : {key, status:'loading' as const}
-  const sheet = useMemo(() => parseLyrics(data.text ?? ''), [data.text])
+  const linesOnly = priority === 'lines' && !data.local && !data.picked
+  const sheet = useMemo(() => {
+    const parsed = parseLyrics(data.text ?? '')
+    if (linesOnly) for (const line of parsed.lines) line.words = undefined
+    return parsed
+  }, [data.text, linesOnly])
   async function importFile(file?: File) {
     if (!file) return
     try {

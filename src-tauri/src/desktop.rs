@@ -49,6 +49,27 @@ pub fn parent() -> Result<windows::Win32::Foundation::HWND> {
     }
     Ok(windows::Win32::Foundation::HWND(hwnd))
 }
+
+// The widget is a child of Explorer. Stop mouse-down notifications at this
+// boundary, including clicks from the nested WebView2 windows. Tao rewrites
+// extended styles on show, so apply this after showing the widget.
+pub fn isolate_player(window: &WebviewWindow) -> Result<()> {
+    let player = window.clone();
+    window
+        .run_on_main_thread(move || unsafe {
+            if let Ok(handle) = player.hwnd() {
+                let hwnd = handle.0 as HWND;
+                let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                SetWindowLongW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    ((style | WS_EX_NOPARENTNOTIFY) & !WS_EX_ACCEPTFILES) as i32,
+                );
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
 pub fn place(window: &WebviewWindow, config: &Value) -> Result<()> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
     let (x, y, width, height) = {
@@ -67,7 +88,13 @@ pub fn place(window: &WebviewWindow, config: &Value) -> Result<()> {
         if ScreenToClient(parent, &mut pt) == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        if SetWindowPos(hwnd, HWND_TOP, pt.x, pt.y, width, height, SWP_NOACTIVATE) == 0 {
+        // Copying the old client pixels of a transparent desktop child can
+        // carry the composited icons along with the player on older desktops.
+        let mut flags = SWP_NOACTIVATE;
+        if window.label() == "widget-music" {
+            flags |= SWP_NOCOPYBITS;
+        }
+        if SetWindowPos(hwnd, HWND_TOP, pt.x, pt.y, width, height, flags) == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
     }

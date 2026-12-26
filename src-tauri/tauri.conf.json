@@ -1,6 +1,6 @@
 {
   "productName": "VITRA",
-  "version": "0.2.13",
+  "version": "0.2.17",
   "identifier": "local.vitra.widgets",
   "build": {
     "beforeDevCommand": "npm run dev",

@@ -292,6 +292,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
   const wall = useWallpaper(blur > 0)
   type Placement = Box & { monitor: string }
   type Gesture = {
+    pointer: number
     x: number; y: number; grab: number[]; resize: boolean
     busy: boolean; pending: boolean; released: boolean; last?: Placement
   }
@@ -303,14 +304,17 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
     set(p)
   }, [p])
   const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary || e.button !== 0 || start.current) return
     moved.current = false
-    if (noteEditor || config.locked || e.button !== 0) return
+    if (noteEditor || config.locked) return
     const target = e.target as Element
     if (id === 'music' && target.closest('.transport,.mini-progress')) return
     if (id === 'notes' && !target.closest('.note-grip, .resize')) return
+    if (id === 'music') e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     const box = e.currentTarget.getBoundingClientRect()
     start.current = {
+      pointer: e.pointerId,
       grab: [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height],
       busy: false, pending: false, released: false,
       x: e.screenX,
@@ -338,15 +342,16 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
   }
   const move = (e: PointerEvent) => {
     const s = start.current
-    if (!s || s.released || config.locked) return
+    if (!s || s.pointer !== e.pointerId || s.released || config.locked) return
+    if (!(e.buttons & 1) || !e.currentTarget.hasPointerCapture(e.pointerId)) return finish(e)
     if (id === 'music' && !moved.current && Math.hypot(e.screenX - s.x, e.screenY - s.y) < 5) return
     moved.current = true
     if (s.busy) s.pending = true
     else void drag(s)
   }
-  function finish() {
+  function finish(e?: PointerEvent) {
     const s = start.current
-    if (!s) return
+    if (!s || (e && s.pointer !== e.pointerId)) return
     s.released = true
     if (s.busy) return
     start.current = null
@@ -376,6 +381,15 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
         (config.locked ? 'locked' : p.centerX ? 'vertical' : '')
       }
       onPointerDown={down}
+      onDragStart={id === 'music' ? e => e.preventDefault() : undefined}
+      onDragOver={id === 'music' ? e => { e.preventDefault(); e.dataTransfer.dropEffect = 'none' } : undefined}
+      onDrop={id === 'music' ? e => e.preventDefault() : undefined}
+      onClickCapture={e => {
+        if (id === 'music' && moved.current && e.detail) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }}
       onClick={(event) => {
         if (id === 'music' && !moved.current && !(event.target as Element).closest('.resize,.transport,.mini-progress,.music-open')) openPlayer()
       }}

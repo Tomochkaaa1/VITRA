@@ -21,7 +21,7 @@ const yaml = [
   '- text: Следующая строка','  start_ms: 31000',
 ].join('\n')
 const csp = JSON.parse(await fs.readFile('src-tauri/tauri.conf.json','utf8')).app.security.csp
-async function surface(hash, width, height, live = true) {
+async function surface(hash, width, height, live = true, priority = 'lines') {
   const page = await browser.newPage({viewport:{width,height}, reducedMotion:'reduce', hasTouch:true})
   page.setDefaultTimeout(7500)
   page.on('pageerror', err => errors.push(String(err)))
@@ -55,6 +55,7 @@ async function surface(hash, width, height, live = true) {
       return route.fulfill({headers,json:{lyrics:'Простой текст песни\nСтрока без метки'}})
     }
     if (target.origin === 'https://lrclib.net') {
+      if (target.searchParams.get('track_name')==='Пусто') return route.fulfill({headers,json:[]})
       if (target.pathname==='/api/get/111') {
         manualRequests.push(target)
         return route.fulfill({headers,json:{...record,lyricsfile:yaml,syncedLyrics:'[00:25.10]Синий свет'}})
@@ -72,7 +73,7 @@ async function surface(hash, width, height, live = true) {
     }
     return route.abort()
   })
-  if (live) await page.addInitScript(({hash,png})=>{
+  if (live) await page.addInitScript(({hash,png,priority})=>{
     window.isTauri = true
     window.calls=[]
     window.volume={level:68, muted:false}
@@ -81,7 +82,11 @@ async function surface(hash, width, height, live = true) {
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
     window.__TAURI_INTERNALS__={ metadata:{currentWindow:{label:hash},currentWebview:{label:hash}}, transformCallback:()=>1,
       invoke: async (method,args) => {
-        if(method==='load')return args.defaults
+        if(method==='load'){
+          args.defaults.music.lyricsPriority=localStorage.getItem('mockPriority') || priority
+          return args.defaults
+        }
+        if(method==='change' && args.changes.lyricsPriority)localStorage.setItem('mockPriority',args.changes.lyricsPriority)
         if(method==='media_state')return structuredClone(window.track)
         if(method==='media_volume'){
           if(args.source!==window.track.source)throw Error('wrong source')
@@ -105,13 +110,58 @@ async function surface(hash, width, height, live = true) {
         }
         window.calls.push({method,args})
       }}
-  },{hash,png})
+  },{hash,png,priority})
   await page.goto(origin+'/#'+hash)
   return page
 }
 const btn=(page,name)=>page.getByRole('button',{name,exact:true})
 const calls=(page,method)=>page.evaluate(method=>window.calls.filter(v=>v.method===method).map(v=>v.args),method)
 try {
+  const setup=await surface('player',1280,720,true,null)
+  const dialog=setup.getByRole('dialog',{name:'Как подсвечивать текст?'})
+  await dialog.waitFor()
+  assert(await setup.getByRole('radio',{name:'По словам'}).isChecked())
+  for (const [width,height] of [[1920,1080],[320,568],[390,844],[768,1024],[640,400],[800,480]]) {
+    await setup.setViewportSize({width,height})
+    assert(await dialog.evaluate(el=>el.scrollHeight<=el.clientHeight && el.scrollWidth<=el.clientWidth))
+    const cover=await setup.locator('.sync-album').boundingBox()
+    const title=await setup.locator('#sync-title').boundingBox()
+    const box=await dialog.boundingBox()
+    assert(box.width<=440 && box.height<height && cover.y+cover.height<title.y)
+    assert(Math.abs(box.x+box.width/2-width/2)<1 && Math.abs(box.y+box.height/2-height/2)<1)
+    assert.equal(await dialog.locator('.sync-example').evaluate(el=>getComputedStyle(el).fontFamily.split(',')[0]),'Rubik')
+  }
+  assert.equal(await dialog.evaluate(el=>el.getAnimations({subtree:true}).length),0)
+  await setup.keyboard.press('ArrowRight')
+  assert(await setup.getByRole('radio',{name:'По строкам'}).isChecked())
+  assert.equal((await calls(setup,'media_action')).length,0)
+  await setup.keyboard.press('Enter')
+  await dialog.waitFor({state:'hidden'})
+  await setup.waitForFunction(()=>localStorage.getItem('mockPriority')==='lines')
+  await setup.reload()
+  await btn(setup,'Включить поиск').waitFor()
+  assert.equal(await dialog.count(),0)
+  assert.equal(requests.length+manualRequests.length,0)
+  await btn(setup,'Настройки плеера').click()
+  await setup.getByRole('button',{name:/Приоритет поиска/}).click()
+  await setup.keyboard.press('ArrowLeft')
+  await setup.keyboard.press('Escape')
+  assert.equal(await setup.evaluate(()=>localStorage.getItem('mockPriority')),'lines')
+  assert.equal((await calls(setup,'plugin:window|close')).length,0)
+  await btn(setup,'Включить поиск').click()
+  await setup.locator('.song-line.current').waitFor()
+  assert.equal(manualRequests.length,0)
+  await btn(setup,'Настройки плеера').click()
+  await setup.getByRole('button',{name:/Приоритет поиска/}).click()
+  await setup.emulateMedia({reducedMotion:'no-preference'})
+  await setup.getByRole('radio',{name:'По словам'}).check()
+  assert(await dialog.evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.animationName==='sync-word')))
+  await btn(setup,'Готово').click()
+  await setup.locator('.song-line .singing').waitFor()
+  assert.equal(await setup.evaluate(()=>localStorage.getItem('mockPriority')),'words')
+  await setup.close()
+  requests.length=manualRequests.length=0
+  console.log('PASS first visit, remembered priority, keyboard, reduced motion, consent and cache upgrade')
   const v=await surface('player',1280,720)
   await btn(v,'Включить поиск').click()
   await v.locator('.song-line.current').waitFor()
@@ -229,7 +279,7 @@ try {
   assert.equal((await calls(p,'plugin:window|close')).length,1)
   await p.close()
   console.log('PASS consent, timed lyrics, controls, import, idle, demo, Esc')
-  const m = await surface('player',1440,900)
+  const m = await surface('player',1440,900,true,'words')
   await btn(m,'Найти вручную').click()
   await m.getByRole('dialog').waitFor()
   assert.equal(await m.getByLabel('Песня',{exact:true}).inputValue(),record.trackName)
@@ -340,11 +390,22 @@ try {
   await btn(w,'Воспроизвести').click()
   assert.equal((await calls(w,'media_action')).at(-1).action,'toggle')
   await w.mouse.move(60,40)
+  await w.evaluate(()=>{
+    window.addEventListener('pointerdown', e => {
+      window.captured = e.defaultPrevented && document.querySelector('.floating').hasPointerCapture(e.pointerId)
+    }, {once:true})
+  })
   await w.mouse.down()
+  assert.equal(await w.evaluate(()=>window.captured),true)
+  assert.equal(await w.locator('.music-open').evaluate(el =>
+    el.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true}))),false)
   await w.mouse.move(102,80,{steps:4})
   await w.mouse.up()
   assert.equal((await calls(w,'open_player')).length,1)
   assert((await calls(w,'drag')).length > 0)
+  const stopped = (await calls(w,'drag')).length
+  await w.mouse.move(45,76)
+  assert.equal((await calls(w,'drag')).length,stopped)
   for(const [width,height] of [[164,94],[300,300],[900,100],[364,158],[364,148]]) {
     await w.setViewportSize({width,height})
     const r=await w.locator('.transport').boundingBox()
@@ -359,6 +420,34 @@ try {
   }
   await w.close()
   console.log('PASS desktop open, drag, compact controls, seek, time hint, disabled sources, sizes')
+  const ya=await surface('player',1920,1080)
+  await ya.locator('.vol-simple input:enabled').waitFor()
+  await ya.evaluate(async color=>{
+    const canvas=new OffscreenCanvas(150,150)
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle=color
+    ctx.fillRect(0,0,150,150)
+    window.art=await (await canvas.convertToBlob()).arrayBuffer()
+    Object.assign(window.track,{source:'ru.yandex.desktop.music',artist:'VITRA, Гость',album:'Яндекс Музыка',duration:108})
+    window.dispatchEvent(new Event('focus'))
+  },artColor)
+  await ya.locator('.source-name').filter({hasText:'Яндекс Музыка'}).waitFor()
+  await ya.locator('.vol-simple input:enabled').press('ArrowLeft')
+  await ya.waitForFunction(()=>window.volume.level===67)
+  assert.equal((await calls(ya,'media_volume')).at(-1).source,'ru.yandex.desktop.music')
+  await btn(ya,'Найти HD').click()
+  await ya.getByText('Windows · 150 × 150').waitFor()
+  const size=await ya.locator('.sleeve').boundingBox()
+  assert(size.width>400)
+  assert.equal(artRequests.length,0)
+  await ya.getByRole('switch',{name:'Крупные обложки из сети'}).click()
+  await ya.getByText('iTunes · 1200 × 1200').waitFor()
+  assert.equal((await ya.locator('.sleeve').boundingBox()).width,size.width)
+  await btn(ya,'Закрыть обложку').click()
+  assert.equal(await btn(ya,'Найти HD').count(),0)
+  await ya.close()
+  artRequests.length=0
+  console.log('PASS Yandex desktop source, volume targeting, 150px thumbnail, opt-in and 1200px upgrade')
   const a = await surface('player',1920,1080)
   await a.locator('.record-label strong').filter({hasText:'На краю лета'}).waitFor()
   await a.evaluate(async color=>{
@@ -375,9 +464,11 @@ try {
     window.dispatchEvent(new Event('focus'))
   },artColor)
   await a.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===300)
-  assert((await a.locator('.sleeve').boundingBox()).width<=375)
+  const sleeveWidth=(await a.locator('.sleeve').boundingBox()).width
+  assert(sleeveWidth>400)
   const normalPanel=await a.locator('.playback-glass').boundingBox()
   await a.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===800)
+  assert.equal((await a.locator('.sleeve').boundingBox()).width,sleeveWidth)
   assert.equal(artRequests.length,0)
   await a.evaluate(()=>{window.track.source='Test2';window.dispatchEvent(new Event('focus'))})
   await a.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===300)
@@ -416,7 +507,7 @@ try {
   console.log('PASS fixed panel size, regional iTunes, Deezer fallback and rejection of wrong covers')
   await hd.click()
   await btn(a,'Обложка трека').click()
-  assert.equal(await hd.count(),0)
+  assert.equal(await hd.count(),1)
   await a.getByLabel('Файл обложки').setInputFiles('public/sundown.png')
   await a.getByText(/^Свой файл ·/).waitFor()
   await a.reload()
@@ -546,6 +637,7 @@ try {
   await f.close()
   console.log('PASS full lyrics, layout, motion reversal, seek, Esc and reading position')
   const web = await surface('player',1366,768,false)
+  await btn(web,'Готово').click()
   for(const [width,height] of [[1920,1080],[1366,768],[1280,720],[1024,600],[800,520],[390,844],[320,568]]) {
     await web.setViewportSize({width,height})
     await web.locator('.song-line.current').waitFor()

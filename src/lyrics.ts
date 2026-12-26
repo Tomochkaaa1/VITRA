@@ -3,6 +3,7 @@ export type Line = { at: number; text: string; words?: Word[] }
 export type Song = { title: string; artist: string; album: string; duration: number }
 export type Sheet = { lines: Line[]; timed: boolean }
 export type Result = { text: string; instrumental: boolean }
+export type LyricsPriority = 'words' | 'lines'
 
 const stamp = (min: string, sec: string) => Number(min) * 60 + Number(sec.replace(',', '.'))
 export function parseLyrics(raw: string): Sheet {
@@ -71,7 +72,7 @@ function scalar(value: string) {
   }
   return value
 }
-export function lyricsfileLrc(raw: string): string {
+export function lyricsfileLrc(raw: string, allowLines = false): string {
   if (typeof raw !== 'string' || raw.length > 750000) return ''
   const rows: Row[] = []
   let inLines = false, indent = -1, wordIndent = -1, words = false, last: Cue | undefined
@@ -109,15 +110,27 @@ export function lyricsfileLrc(raw: string): string {
   for (const row of rows) {
     if (row.ms == null || row.text == null || /[\r\n]/.test(row.text)) return ''
     let text = row.text
-    if (row.words.length && row.words.every(({ms, text}, i) =>
-      ms != null && text != null && ms >= (row.words[i - 1]?.ms ?? 0)) &&
-      row.words.map(w => w.text).join('').trim() === text.trim()) {
-      text = row.words.map(w => '<' + stampMs(w.ms!) + '>' + w.text).join('')
-      enhanced = true
+    // Some releases omit spaces between word tokens. Keep the line's spelling
+    // and spacing and insert marks only when every token matches in order.
+    if (row.words.length) {
+      let end = 0, previous = 0, marked = ''
+      for (const word of row.words) {
+        const token = word.text?.trim()
+        if (word.ms == null || word.ms < previous || !token) { marked = ''; break }
+        const start = end + text.slice(end).search(/\S/)
+        if (start < end || !text.startsWith(token,start)) { marked = ''; break }
+        marked += text.slice(end,start) + '<' + stampMs(word.ms) + '>' + token
+        end = start + token.length
+        previous = word.ms
+      }
+      if (marked && !text.slice(end).trim()) {
+        text = marked
+        enhanced = true
+      }
     }
     lines.push('[' + stampMs(row.ms) + ']' + text)
   }
-  return enhanced ? lines.join('\n') : ''
+  return enhanced || allowLines ? lines.join('\n') : ''
 }
 
 export type Recording = {
@@ -125,19 +138,23 @@ export type Recording = {
   hasWordSync?: boolean; hasSyncedLyrics?: boolean; hasPlainLyrics?: boolean
   instrumental?: boolean; syncedLyrics?: string | null; plainLyrics?: string | null; lyricsfile?: string
 }
-const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\d]/gu, '')
+const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/ё/g,'е')
+  .replace(/[à-åçè-ïñò-öù-ýÿ]/g, c => c.normalize('NFD')[0]).replace(/[^\p{L}\d]/gu, '')
 const artistName = (s: string) => s.replace(/(?:\s*[-–—]\s*Topic|\s*vevo|\s+official(?:\s+channel)?)\s*$/i,'').trim()
-const lead = (s: string) => artistName(s).split(/[,;]|\s(?:feat\.?|ft\.?|featuring|&|x)\s/i)[0].trim()
-const artistKey = (s: string) => {
+const collaborators = /[,;、]|\s(?:feat\.?|ft\.?|featuring|&|x|×|совм\.)\s/i
+const lead = (s: string) => artistName(s).split(collaborators)[0].trim()
+export const artistKey = (s: string) => {
   const name = clean(lead(s))
   return name === 'ледигага' || name === 'лэдигага' ? 'ladygaga' : name
 }
 const base = (s: string) => s
+  .replace(/[\u200B-\u200D\uFEFF]/g,'').replace(/\s+/g,' ')
+  .replace(/\s*[(\[]\s*(?:(?:официальн(?:ый|ое)\s+)?(?:видео(?:клип)?|клип|аудио|текст(?: песни)?)|премьера (?:клипа|трека|песни)(?:,?\s*\d{4})?|official lyric[s]? video|clean version)\s*[\])]/gi,'')
   .replace(/\s*[(\[]\s*(?:(?:feat\.?|ft\.?|featuring|with)\s+[^\])]+|(?:official\s+)?(?:(?:music|lyric|lyrics)\s+)?(?:video|audio|visualizer|lyrics?|клип|аудио)(?:\s+(?:hd|4k))?|(?:\d{4}\s*)?remaster(?:ed)?(?:\s*\d{4})?|album version|main version|explicit|hd|4k)\s*[\])]/gi,'')
   .replace(/\s+(?:[-–—|]\s+)(?:(?:official\s+)?(?:music |lyric )?(?:video|audio|lyrics?)|(?:\d{4}\s*)?remaster(?:ed)?(?:\s*\d{4})?|spotify|youtube(?: music)?|яндекс музыка)$/i,'')
-  .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.+$/i, '').trim()
+  .replace(/\s+(?:feat\.?|ft\.?|featuring|совм\.)\s+.+$/i, '').trim()
 const splitTitle = /\s+[-–—|]\s+/
-const generic = /^(?:youtube(?: music)?|spotify|яндекс музыка|yandex music)$/i
+const generic = /^(?:youtube(?: music)?|spotify|яндекс[. ]?музыка|yandex music|vk музыка|apple music)$/i
 export function normalizeSong(song: Song): Song {
   let title = base(song.title)
   let artist = generic.test(song.artist.trim()) ? '' : artistName(song.artist)
@@ -152,24 +169,28 @@ export function normalizeSong(song: Song): Song {
   return { ...song, title:base(title) || song.title.trim(), artist }
 }
 export function timing(r: Recording) {
-  if (r.hasWordSync || (r.lyricsfile && /^\s*words:\s*$/m.test(r.lyricsfile))) return 3
-  if (r.hasSyncedLyrics || r.syncedLyrics) return 2
+  if (r.hasWordSync || (r.hasWordSync !== false && r.lyricsfile && /^\s*words:\s*$/m.test(r.lyricsfile)) ||
+      /<\d{1,4}:\d{1,2}[.,\d]*>/.test(r.syncedLyrics || '')) return 3
+  if (r.hasSyncedLyrics || r.syncedLyrics || (r.lyricsfile && /^lines:\s*$/m.test(r.lyricsfile))) return 2
   if (r.hasPlainLyrics || r.plainLyrics) return 1
   return 0
 }
-function score(candidate: Recording, song: Song) {
-  if (!valid(candidate) || !(timing(candidate) || candidate.instrumental)) return -1
+function score(candidate: Recording, song: Song, priority: LyricsPriority, actual?: number) {
+  if (!valid(candidate)) return -1
+  const kind = actual ?? timing(candidate)
+  if (!kind && !candidate.instrumental) return -1
   const rec = normalizeSong({title:candidate.trackName, artist:candidate.artistName, album:'',duration:0})
   if (!clean(song.title) || clean(rec.title) !== clean(song.title)) return -1
-  if (song.artist && artistKey(rec.artist) !== artistKey(song.artist) &&
-      !song.artist.split(/[,;]|\s(?:&|x)\s/i).some(a => artistKey(a) === artistKey(rec.artist))) return -1
+  if (song.artist && clean(rec.artist) !== clean(song.artist) &&
+      !song.artist.split(collaborators).some(a => artistKey(a) && artistKey(a) === artistKey(rec.artist)) &&
+      !rec.artist.split(collaborators).some(a => artistKey(a) && artistKey(a) === artistKey(song.artist))) return -1
   const diff = song.duration && candidate.duration ? Math.abs(candidate.duration - song.duration) : 0
   if (diff > 10) return -1
   const album = song.album && candidate.albumName && clean(song.album) === clean(candidate.albumName)
-  const kind = timing(candidate)
-  // Prefer a timed studio take within two seconds. A long radio edit or a remix
-  // with the same base title must not beat a closely timed recording.
-  return 45 + [0, 3, 17, 26][kind] - diff * 2 - (diff > 3 ? 10 : 0) +
+  // Prefer the requested format among close takes. A large duration mismatch
+  // matters more than the sync type, and instrumental entries are a last resort.
+  const weights = priority === 'words' ? [0,40,58,74] : [0,40,74,58]
+  return 45 + weights[kind] - diff * 2 - (diff > 3 ? 18 : 0) +
     (album ? 6 : 0) + (clean(rec.artist) === clean(song.artist) ? 2 : 0)
 }
 function valid(value: Recording) {
@@ -178,22 +199,29 @@ function valid(value: Recording) {
     (value.duration == null || Number.isFinite(value.duration)) &&
     (value.id == null || (Number.isSafeInteger(value.id) && value.id > 0))
 }
-export function rank(matches: Recording[], song: Song) {
+export function rank(matches: Recording[], song: Song, priority: LyricsPriority = 'words') {
   const normalized = normalizeSong(song)
-  return matches.map(m => ({m, score:score(m,normalized)})).filter(a => a.score >= 0)
+  return matches.map(m => ({m, score:score(m,normalized,priority)})).filter(a => a.score >= 0)
     .sort((a,b) => b.score - a.score).map(item => item.m)
 }
 function extract(track?: Recording): Result {
   if (!track) return {text:'',instrumental:false}
-  const enhanced = track.lyricsfile && track.hasWordSync !== false ? lyricsfileLrc(track.lyricsfile) : ''
+  const enhanced = track.lyricsfile && track.hasWordSync !== false
+    ? lyricsfileLrc(track.lyricsfile, !track.syncedLyrics) : ''
   for (const text of [enhanced, track.syncedLyrics, track.plainLyrics]) {
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) continue
     try { if (parseLyrics(text).lines.length) return { text, instrumental:false } } catch { /* try the next format */ }
   }
   return {text:'',instrumental:!!track.instrumental}
 }
-export function bestMatch(matches: Recording[], song: Song) {
-  return extract(rank(matches,song)[0])
+export function bestMatch(matches: Recording[], song: Song, priority: LyricsPriority = 'words') {
+  let fallback = extract()
+  for (const match of rank(matches,song,priority)) {
+    const result = extract(match)
+    if (result.text) return result
+    if (result.instrumental) fallback = result
+  }
+  return fallback
 }
 
 let waitUntil = 0, nextRequest = 0
@@ -211,7 +239,7 @@ async function request(path: string, signal: AbortSignal) {
     if (Date.now() < nextRequest) await new Promise(done => setTimeout(done, nextRequest-Date.now()))
     signal.throwIfAborted()
     const response = await fetch('https://lrclib.net/api/' + path,{
-      ...options, signal, headers:{'Lrclib-Client':'VITRA v0.2.13 (http://tauri.localhost/)'},
+      ...options, signal, headers:{'Lrclib-Client':'VITRA v0.2.17 (http://tauri.localhost/)'},
     })
     if (response.status === 429 || response.status === 503) {
       const after = response.headers.get('Retry-After') || ''
@@ -234,7 +262,7 @@ async function search(params: URLSearchParams, signal: AbortSignal): Promise<Rec
   let data = await request('v2/' + path,signal)
   if (!Array.isArray(data)) data = await request(path,signal)
   if (!Array.isArray(data)) throw Error('Не удалось прочитать ответ LRCLIB')
-  return data.filter(valid).filter((r: Recording) => timing(r) || r.instrumental).slice(0,20)
+  return data.filter(valid).filter((r: Recording) => timing(r) || r.instrumental).slice(0,50)
 }
 export async function searchCatalog(query: string, signal: AbortSignal) {
   const q = query.trim().replace(/\s+[-–—]\s+/g,' ')
@@ -247,26 +275,89 @@ export async function readRecording(track: Recording, signal: AbortSignal): Prom
   const data = await request('get/' + track.id, signal)
   return valid(data) && data.id === track.id ? extract(data) : extract()
 }
-export async function fetchLyrics(input: Song, signal: AbortSignal): Promise<Result> {
+function queries(song: Song) {
+  const fields = new URLSearchParams({track_name:song.title})
+  if (song.artist) fields.set('artist_name', lead(song.artist))
+  const free = new URLSearchParams({q:[song.artist,song.title].filter(Boolean).join(' ')})
+  const title = song.title.replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/ё/gi,'е')
+  const broad = new URLSearchParams({track_name:title || song.title})
+  return {fields, free, broad:fields.toString() !== broad.toString() ? broad : null}
+}
+
+export async function findRecordings(input: Song, signal: AbortSignal, priority: LyricsPriority) {
   const song = normalizeSong(input)
-  const query = new URLSearchParams({track_name:song.title})
-  if (song.artist) query.set('artist_name', lead(song.artist))
-  let matches = rank(await search(query,signal), song)
-  if (!matches.length || timing(matches[0]) < 2) {
-    const more = await searchCatalog([song.artist, song.title].filter(Boolean).join(' '),signal)
-      .catch(e => { if (!matches.length || signal.aborted) throw e; return [] })
-    matches = rank([...matches, ...more], song)
+  const {fields, free, broad} = queries(song)
+  const list: Recording[] = []
+  const seen = new Set<number | string>()
+  for (const query of [free, fields, broad]) {
+    if (!query || (!song.title && query !== free)) continue
+    const rows = await search(query, signal).catch(error => {
+      if (signal.aborted || !list.length) throw error
+      return []
+    })
+    for (const row of rows) {
+      const key = row.id ?? JSON.stringify([row.trackName,row.artistName,row.albumName,row.duration,timing(row)])
+      if (!timing(row) || seen.has(key)) continue
+      seen.add(key)
+      list.push(row)
+    }
+    const first = rank(list,song,priority)
+    if (first.length && timing(first[0]) === (priority === 'words' ? 3 : 2)) break
+    if (query === fields && first.length) break
   }
-  if (!song.artist && new Set(matches.map(m => artistKey(m.artistName))).size > 1) return extract()
+  const first = rank(list,song,priority)
+  return [...first, ...list.filter(r => !first.includes(r))]
+}
+
+export async function fetchLyrics(input: Song, signal: AbortSignal, priority: LyricsPriority = 'words'): Promise<Result> {
+  const song = normalizeSong(input)
+  if (!song.title) return extract()
+  const preferred = priority === 'words' ? 3 : 2
+  let best = extract(), bestScore = -1, failure: unknown
   const tried = new Set<number>()
-  for (const match of matches) {
-    if (match.id && tried.has(match.id)) continue
-    if (match.id) tried.add(match.id)
-    const result = await readRecording(match,signal)
-    if (result.text || result.instrumental) return result
-    if (tried.size >= 2) break
+  const {fields, free, broad} = queries(song)
+  for (const query of [fields, free, broad]) {
+    // A broad title search is for missing lyrics, not a reason to delay a usable sync.
+    if (!query || (query === broad && best.text && parseLyrics(best.text).timed)) break
+    const attempt = best.text ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : signal
+    try {
+      const matches = rank(await search(query,attempt), song, priority)
+      if (!song.artist && new Set(matches.map(m => artistKey(m.artistName))).size > 1) return extract()
+      for (const match of matches) {
+        if (!timing(match)) { if (!best.text) best.instrumental = true; continue }
+        if (match.id && tried.has(match.id)) continue
+        if (score(match,song,priority) <= bestScore) continue
+        if (match.id) {
+          if (tried.size >= 5) continue
+          tried.add(match.id)
+        }
+        let result: Result
+        try { result = await readRecording(match,attempt) }
+        catch (error) {
+          if (attempt.aborted || Date.now() < waitUntil) throw error
+          failure = error
+          continue
+        }
+        if (!result.text) continue
+        const sheet = parseLyrics(result.text)
+        const actual = sheet.lines.some(l => l.words) ? 3 : sheet.timed ? 2 : 1
+        const quality = score(match,song,priority,actual)
+        if (quality > bestScore) {
+          best = result
+          bestScore = quality
+          if (actual === preferred) return best
+        }
+      }
+    } catch (error) {
+      if (signal.aborted || Date.now() < waitUntil) {
+        if (best.text && !signal.aborted) return best
+        throw error
+      }
+      failure = error
+    }
   }
-  return extract()
+  if (!best.text && failure) throw failure
+  return best
 }
 
 // Separate, explicit action only. The LRCLIB setting never enables this request.

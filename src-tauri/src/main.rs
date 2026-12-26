@@ -73,7 +73,13 @@ fn sync(app: &AppHandle, id: &str, cfg: &Value, move_window: bool) -> Result<()>
             }
         }
     } else if active {
-        let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
+        let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default());
+        let builder = if id == "music" {
+            builder.drag_and_drop(false).disable_drag_drop_handler()
+        } else {
+            builder
+        };
+        let w = builder
             .initialization_script(format!("location.hash='{id}'"))
             .title(format!("VITRA {id}"))
             .visible(false)
@@ -95,6 +101,9 @@ fn sync(app: &AppHandle, id: &str, cfg: &Value, move_window: bool) -> Result<()>
             return Err(e);
         }
         w.show().map_err(err)?;
+        if id == "music" {
+            desktop::isolate_player(&w)?;
+        }
     }
     Ok(())
 }
@@ -358,6 +367,7 @@ fn main() {
                         }
                         let music = c["music"].as_object_mut().unwrap();
                         music.entry("onlineArt").or_insert(json!(false));
+                        music.entry("lyricsPriority").or_insert(Value::Null);
                         // The webview merges missing panel settings with its current defaults.
                         music.entry("playerGlass").or_insert(json!({}));
                         music.entry("playerIsland").or_insert(json!({}));

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { normalizeSong, type Song } from './lyrics'
+import { artistKey, normalizeSong, type Song } from './lyrics'
 import type { Media } from './media'
 
 type Origin = 'Windows' | 'iTunes' | 'Deezer' | 'Свой файл'
@@ -63,15 +63,21 @@ const request = { credentials:'omit', referrerPolicy:'no-referrer' } as const
 const target = 1200
 type Release = Song & { hash: string }
 
-function matches(song: Song, row: Song) {
+function matches(song: Song, row: Song, thumbnail: boolean) {
   if (typeof row.title !== 'string' || typeof row.artist !== 'string') return false
   const candidate = normalizeSong(row)
-  if (norm(candidate.title) !== norm(song.title) || norm(candidate.artist) !== norm(song.artist)) return false
-  if (song.album) return typeof row.album === 'string' && albumKey(song.album) === albumKey(row.album)
-  return !song.duration || (Number.isFinite(row.duration) && Math.abs(song.duration - row.duration) <= 5)
+  if (norm(candidate.title) !== norm(song.title)) return false
+  const delta = Number.isFinite(row.duration) ? Math.abs(song.duration - row.duration) : Infinity
+  const sameAlbum = !!song.album && typeof row.album === 'string' && albumKey(song.album) === albumKey(row.album)
+  if ((song.album ? sameAlbum : !song.duration || delta <= 5) && norm(candidate.artist) === norm(song.artist)) return true
+  // Services can credit featured artists differently or put the service name
+  // in the album field. Only allow these candidates with a visual reference.
+  const placeholder = /^(яндекс[ .]?музыка|yandex[ .]?music)$/i.test(song.album.trim())
+  return thumbnail && (!song.album || sameAlbum || placeholder) && song.duration > 0 && delta <= 3 &&
+    !!artistKey(song.artist) && artistKey(candidate.artist) === artistKey(song.artist)
 }
 
-async function apple(song: Song, term: string, country: string, signal: AbortSignal) {
+async function apple(song: Song, term: string, country: string, signal: AbortSignal, thumbnail: boolean) {
   const query = new URLSearchParams({term, media:'music', entity:'song', limit:'12', country})
   const result = await fetch('https://itunes.apple.com/search?' + query, {...request,signal})
   if (!result.ok) throw new Error('search')
@@ -79,7 +85,7 @@ async function apple(song: Song, term: string, country: string, signal: AbortSig
   const covers: string[] = []
   for (const row of results) {
     if (typeof row?.artworkUrl100 !== 'string' || !URL.canParse(row.artworkUrl100)) continue
-    if (!matches(song,{title:row.trackName,artist:row.artistName,album:row.collectionName,duration:row.trackTimeMillis/1000})) continue
+    if (!matches(song,{title:row.trackName,artist:row.artistName,album:row.collectionName,duration:row.trackTimeMillis/1000},thumbnail)) continue
     const url = new URL(row.artworkUrl100)
     if (!/^https:\/\/is\d+-ssl\.mzstatic\.com$/.test(url.origin) || !url.pathname.startsWith('/image/thumb/')) continue
     url.pathname = url.pathname.replace(/\/100x100bb\.jpg$/, '/1200x1200bb.jpg')
@@ -88,9 +94,9 @@ async function apple(song: Song, term: string, country: string, signal: AbortSig
   return covers
 }
 
-async function deezer(song: Song, term: string) {
+async function deezer(song: Song, term: string, thumbnail: boolean) {
   const rows = await invoke<Release[]>('deezer_covers',{term})
-  return rows.filter(row => /^[a-f0-9]{32}$/i.test(row.hash) && matches(song,row))
+  return rows.filter(row => /^[a-f0-9]{32}$/i.test(row.hash) && matches(song,row,thumbnail))
     .map(row => 'https://cdn-images.dzcdn.net/images/cover/' + row.hash + '/1200x1200-000000-100-0-0.jpg')
 }
 
@@ -105,7 +111,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
   const [current, display] = useState<{id:string; art?:Art; message:string}>()
   const key = media && !fake && media.title ? JSON.stringify([media.artist,media.title,media.album]) : ''
   const id = fake ? '' : identity
-  const eligible = online && !!key && !!media?.artist
+  const eligible = online && !!key
   // Some browser sessions update duration continuously. Sample it only when comparing tracks.
   useEffect(() => {
     if (!key) return
@@ -138,7 +144,12 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
       const term = (track.artist + ' ' + track.title).slice(0,240)
       const enough = () => stopped || (win?.side ?? 0) >= target ||
         (!!hd && hd.side >= target && (!win || sameArt(win,hd)))
-      if (enough() || !norm(track.artist) || !norm(track.title)) return
+      if (enough()) return
+      if (!norm(track.artist) || !norm(track.title)) {
+        message = 'Для поиска нужны название трека и исполнитель.'
+        choose()
+        return
+      }
       message = 'Ищем крупную обложку…'
       choose()
       const russian = /[а-яё]/i.test(term)
@@ -151,7 +162,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
         const signal = AbortSignal.any([ctl.signal,AbortSignal.timeout(5500)])
         const backup = source === 'deezer'
         try {
-          const urls = backup ? await deezer(track,term) : await apple(track,term,source,signal)
+          const urls = backup ? await deezer(track,term,!!win) : await apple(track,term,source,signal,!!win)
           searched = true
           for (const url of [...new Set(urls)].slice(0,2)) {
             if (enough() || signal.aborted) break

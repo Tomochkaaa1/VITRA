@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, LoaderCircle, Search, X } from 'lucide-react'
 import { GlassButton } from './components/liquid-glass/glass-button'
-import { fetchPlain, normalizeSong, rank, readRecording, searchCatalog, timing, type Recording, type Song } from './lyrics'
+import { fetchPlain, findRecordings, normalizeSong, readRecording, timing, type LyricsPriority, type Recording, type Song } from './lyrics'
 import type { Choice } from './SongText'
 
 const empty = {title:'', artist:'', album:'', duration:0}
 const clock = (s: number) => !s ? '' : Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0')
 const kind = ['', 'Без меток', 'По строкам', 'По словам']
 
-export function LyricsPicker({song, pick, close}: {
-  song: Song | null; pick: (item: Choice) => void; close: () => void
+export function LyricsPicker({song, priority, pick, close}: {
+  song: Song | null; priority: LyricsPriority; pick: (item: Choice) => void; close: () => void
 }) {
   const [initial] = useState(() => normalizeSong(song || empty))
   const [title, setTitle] = useState(initial.title)
@@ -47,11 +47,10 @@ export function LyricsPicker({song, pick, close}: {
     try {
       if (action === 'find') {
         results([])
-        const target = normalizeSong({...initial, title:title.trim(), artist:artist.trim()})
-        const list = await searchCatalog([target.artist,target.title].filter(Boolean).join(' '), ctl.signal)
+        const target = {...initial, title:title.trim(), artist:artist.trim()}
+        const list = await findRecordings(target, ctl.signal, priority)
         if (ctl.signal.aborted) return
-        const first = rank(list,target)
-        results([...first, ...list.filter(r => !first.includes(r))])
+        results(list)
         if (!list.length) notify('В LRCLIB ничего не нашлось. Проверьте название песни и исполнителя.')
       } else {
         const plain = action === 'plain'

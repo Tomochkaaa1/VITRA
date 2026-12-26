@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parseLyrics, lineAt, bestMatch, lyricsfileLrc, normalizeSong, fetchLyrics,
-  searchCatalog, rank, fetchPlain } from '../src/lyrics.ts'
+  searchCatalog, rank, fetchPlain, findRecordings } from '../src/lyrics.ts'
 const sheet = parseLyrics('\uFEFF[ar:Тест]\n[offset:+200]\n[00:04.30][00:14.30]Волна\n[00:08.215]<00:08.215>Синий <00:09.10>свет\n[00:12,6]Город')
 assert(sheet.timed)
 assert.deepEqual(sheet.lines.map(l=>l.text),['Волна','Синий свет','Город','Волна'])
@@ -55,6 +55,12 @@ const v2 = {id:34,trackName:song.title,artistName:song.artist,albumName:'Сло�
 assert.equal(rank([b,v2,{...v2,id:35,trackName:'Лето (Remix)'},{...v2,id:36,duration:202}],song)[0],v2)
 assert.deepEqual(rank([{...v2,trackName:'Лето (Remix)'},{...v2,duration:202}],song),[])
 assert.equal(rank([{...v2,duration:188},b],song)[0],b)
+assert.equal(rank([v2,b],song,'lines')[0],b)
+assert.equal(rank([b,v2],song,'words')[0],v2)
+assert.equal(rank([{...b,trackName:'Лёто (официальный клип)',artistName:'Гость, Группа'}],song).length,1)
+assert.equal(rank([{...b,trackName:'Лето (Live)'},{...b,artistName:'Группировка'}],song).length,0)
+assert.equal(bestMatch([{...v2,lyricsfile:yaml},b],song,'lines').text,b.syncedLyrics)
+assert.equal(lyricsfileLrc(yaml.replace("'Синий '","'Синий'")),lyricsfileLrc(yaml))
 console.log('PASS word timings, invalid data fallback, title cleanup, recording selection')
 
 const realFetch = globalThis.fetch
@@ -82,6 +88,24 @@ try {
   replies = [[],[b]]
   assert.equal((await fetchLyrics(song,signal)).text,b.syncedLyrics)
   assert.equal(calls.at(-1).searchParams.get('q'),'Группа Лето')
+  const line = {...v2,id:35,hasWordSync:false,hasSyncedLyrics:true}
+  replies = [[v2,line],{...line,syncedLyrics:b.syncedLyrics}]
+  assert.equal((await fetchLyrics(song,signal,'lines')).text,b.syncedLyrics)
+  assert.equal(calls.at(-1).pathname,'/api/get/35')
+  replies = [[b],[v2],{...v2,lyricsfile:yaml}]
+  assert.equal((await fetchLyrics(song,signal,'words')).text,lyricsfileLrc(yaml))
+  replies = [[v2,{...v2,id:36},{...v2,id:37}], new Response(null,{status:404}),
+    {...v2,id:36,lyricsfile:'bad'}, {...v2,id:37,lyricsfile:yaml}]
+  assert.equal((await fetchLyrics(song,signal)).text,lyricsfileLrc(yaml))
+  replies = [[{...v2,hasWordSync:false,instrumental:true}],[],[{...b,artistName:'Другой'},b]]
+  assert.equal((await fetchLyrics(song,signal,'lines')).text,b.syncedLyrics)
+  assert.equal(calls.at(-1).searchParams.has('artist_name'),false)
+  replies = [[],[v2,line]]
+  assert.deepEqual((await findRecordings(song,signal,'lines')).map(r=>r.id),[35,34])
+  replies = [[b],new Response(null,{status:500})]
+  assert.equal((await fetchLyrics(song,signal)).text,b.syncedLyrics)
+  assert.equal(replies.length,0)
+  console.log('PASS priority, expanded search, missing records, manual order, usable fallback after server error')
   replies = [new Response(null,{status:404}),[b]]
   assert.equal((await searchCatalog('Лето',signal))[0].trackName,'Лето')
   assert.equal(calls.at(-1).pathname,'/api/search')

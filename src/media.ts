@@ -27,7 +27,7 @@ export const sampleLyrics = [
 
 export function appName(source: string) {
   if (/spotify/i.test(source)) return 'Spotify'
-  if (/(yandex|яндекс).*music|music.*yandex/i.test(source)) return 'Яндекс Музыка'
+  if (/(yandex|яндекс).*(music|музыка)|music.*yandex/i.test(source)) return 'Яндекс Музыка'
   if (/applemusic/i.test(source)) return 'Apple Music'
   if (/chrome/i.test(source)) return 'Chrome'
   if (/firefox/i.test(source)) return 'Firefox'

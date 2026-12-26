@@ -12,6 +12,7 @@ import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, report, typ
 import { useMedia, appName, openPlayer, type Action, type Playback } from './media'
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
+import { LyricsSetup } from './LyricsSetup'
 import { useLyricsView } from './useLyricsView'
 import { Volume } from './Volume'
 
@@ -167,7 +168,9 @@ export function MusicOptions({p, update}: { p: Widget; update: Update }) {
   </section>
 }
 
-function ArtworkDialog({player, close}: {player: Playback; close: () => void}) {
+function ArtworkDialog({player, close, online, update}: {
+  player: Playback; close: () => void; online: boolean; update: Update
+}) {
   const box = useRef<HTMLDialogElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const [warning, warn] = useState('')
@@ -194,6 +197,11 @@ function ArtworkDialog({player, close}: {player: Playback; close: () => void}) {
           <p>{art ? art.origin + ' · ' + art.width + ' × ' + art.height : 'Иллюстрация VITRA'}</p>
         </div>
       </div>
+      {art?.origin !== 'Свой файл' && <div>
+        <Toggle label="Крупные обложки из сети" on={online} change={onlineArt => update('music',{onlineArt})}/>
+        <p>Для поиска обложек до 1200 × 1200 VITRA отправляет название трека и исполнителя в iTunes и при необходимости в Deezer. Выбор сохранится для следующих треков.</p>
+        {player.message && <p role="status">{player.message}</p>}
+      </div>}
       <div className="art-file">
         <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Файл обложки"
           onChange={e => {const item = e.target.files?.[0]; if (item) void replace(item); e.target.value = ''}}/>
@@ -249,7 +257,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   useEffect(() => editArt(''),[player.identity])
   const [tone, setTone] = useState({ light:false, color:'165 108 148' })
   const online = !!config.music.onlineLyrics
-  const lyrics = useLyrics(player, online, visible)
+  const priority = config.music.lyricsPriority === 'lines' ? 'lines' : 'words'
+  const [setup, showSetup] = useState(!config.music.lyricsPriority)
+  const lyrics = useLyrics(player, online && !!config.music.lyricsPriority, visible, priority)
   const {stage, full, toggle} = useLyricsView(visible && !!(media || lyrics.picked))
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
@@ -284,11 +294,19 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const album = media?.album && media.album !== media.title && media.album !== artist ? media.album : ''
   return <div ref={stage} className={'music-stage ' + (visible ? 'split' : 'solo') + (media?.playing ? ' playing' : '') +
       (full ? ' full-lyrics' : '') + (!media ? ' no-session' : '')}
-    style={{'--art-color':tone.color, '--art-limit':art ? Math.round(art.side * 1.25 / devicePixelRatio) + 'px' : '100%'} as CSSProperties}>
+    style={{'--art-color':tone.color} as CSSProperties}>
     <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
       full={full} toggle={toggleLyrics}/>
-    {player.canSave && editingArt === player.identity && <ArtworkDialog player={player} close={() => editArt('')}/>}
-    {lookup === lyrics.key && !fake && <LyricsPicker
+    {setup && <LyricsSetup initial={priority} finish={value => {
+      if (config.music.lyricsPriority !== value) {
+        update('music', {lyricsPriority:value})
+        void afterSave()
+      }
+      showSetup(false)
+    }}/>}
+    {player.canSave && editingArt === player.identity && <ArtworkDialog player={player} close={() => editArt('')}
+      online={!!config.music.onlineArt} update={update}/>}
+    {lookup === lyrics.key && !fake && <LyricsPicker priority={priority}
       song={media || (lyrics.title ? {title:lyrics.title, artist:lyrics.artist || '', album:'', duration:0} : null)}
       pick={lyrics.pick} close={() => setLookup(null)}/>}
     <input hidden ref={file} type="file" accept=".lrc,.txt" aria-label="Файл с текстом"
@@ -359,6 +377,10 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               {art && <small>{art.origin} · {art.width} × {art.height}</small>}
             </button>}
             <strong className="lyrics-heading">Текст песни</strong>
+            <button className="choose-sync" aria-haspopup="dialog" onClick={() => { closeMenu(); showSetup(true) }}>
+              <MessageSquareQuote/>Приоритет поиска
+              <small>{priority === 'words' ? 'По словам' : 'По строкам'}</small><ChevronRight/>
+            </button>
             {!fake && <>
               <Toggle label="Искать в LRCLIB" on={online} change={setOnline}/>
               <p>Для автопоиска в LRCLIB передаются название песни и исполнитель.</p>
@@ -391,6 +413,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       <div className="record">
         <div className="sleeve" aria-hidden={full}>
           <img src={cover} key={cover} draggable={false} alt={media?.album ? 'Обложка «' + media.album + '»' : ''}/>
+          {!full && player.canSave && !config.music.onlineArt && art?.origin === 'Windows' && art.side < 600 &&
+            <button type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
+              onClick={() => editArt(player.identity)}>Найти HD</button>}
         </div>
         <div className="record-data"
           style={{'--panel-shine':glass.intensity/100, '--panel-tint':1-glass.transparency/100,
