@@ -282,6 +282,7 @@ fn main() {
             change,
             drag,
             music::open_player,
+            music::open_streaming_service,
             music::media_state,
             music::media_art,
             music::deezer_covers,
@@ -368,6 +369,7 @@ fn main() {
                         let music = c["music"].as_object_mut().unwrap();
                         music.entry("onlineArt").or_insert(json!(false));
                         music.entry("lyricsPriority").or_insert(Value::Null);
+                        music.entry("streamingService").or_insert(Value::Null);
                         // The webview merges missing panel settings with its current defaults.
                         music.entry("playerGlass").or_insert(json!({}));
                         music.entry("playerIsland").or_insert(json!({}));

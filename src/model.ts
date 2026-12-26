@@ -35,6 +35,7 @@ export type Widget = Box & {
   file: string
   graph: boolean
   onlineLyrics?: boolean
+  streamingService?: string | null
   lyricsPriority?: LyricsPriority | null
   onlineArt?: boolean
   playerGlass?: typeof defaultPlayerGlass
@@ -76,7 +77,7 @@ export const defaults = (id: Id): Widget => ({
     network: { x: 80, y: 490, w: 300, h: 164 },
     notes: { x: 530, y: 70, w: 300, h: 260 },
     music: { x: 26, y: 456, w: 364, h: 148, enabled: native, transparency: 40, blur: 22, glass: 78,
-      onlineLyrics: false, lyricsPriority: null, onlineArt: false, playerGlass: defaultPlayerGlass, playerIsland: defaultPlayerIsland,
+      onlineLyrics: false, lyricsPriority: null, streamingService: null, onlineArt: false, playerGlass: defaultPlayerGlass, playerIsland: defaultPlayerIsland,
       volumeStyle: 'simple' as const },
   }[id],
 })

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
-  Repeat, Repeat1, Shuffle, Search, X, Music2, Play, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
+  Repeat, Repeat1, Shuffle, Search, X, Music2, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
+import { IdlePlayer, ServicePicker, services } from './Streaming'
 import { GlassButton } from './components/liquid-glass/glass-button'
 import { GlassButtonGroup, GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
 import { GlassCard } from './components/liquid-glass/glass-card'
@@ -140,7 +141,7 @@ export function MusicWidget({inert, panel}: {inert: boolean; panel: boolean}) {
   const player = useMedia(false, false, inert)
   const {media, cover, error} = player
   return <div className={'mini-player' + (panel ? ' with-art' : '') + (!media ? ' resting' : '')}>
-    {panel && <img className="mini-mist" src={cover} alt="" draggable={false}/>}
+    {panel && <img className="mini-mist" src={media ? cover : '/forest.svg'} alt="" draggable={false}/>}
     {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
     {media ? <>
       <img className="mini-cover" src={cover} alt="" draggable={false}/>
@@ -247,20 +248,12 @@ function Keyboard({player, close, menu, hide, full, toggle}: {
   return null
 }
 
-function IdlePlayer({error, preview}: {error: boolean; preview: () => void}) {
-  return <section className="idle-player" data-glass-skip="" aria-labelledby="idle-title">
-    <span className="idle-note" aria-hidden="true"><Music2 strokeWidth={1.7}/></span>
-    <h2 id="idle-title">{error ? 'Нет доступа к музыке' : 'Что послушаем?'}</h2>
-    <p>{error ? 'Запустите VITRA от обычного пользователя и снова включите музыку.'
-      : 'Включите музыку в приложении или браузере. Трек появится здесь автоматически.'}</p>
-    <GlassButton icon={<Play fill="currentColor"/>} iconPosition="start" onClick={preview}>Пример без звука</GlassButton>
-  </section>
-}
-
 export function Player({ config, update, dismiss }: {config: Config; update: Update; dismiss: () => void}) {
   const [example, showExample] = useState(false)
   const [visible, show] = useState(true)
   const [menu, more] = useState<boolean | 'glass' | 'island'>(false)
+  const [choosing, chooseService] = useState(false)
+  const service = services.find(item => item.id === config.music.streamingService)
   const glass = {...defaultPlayerGlass,...config.music.playerGlass}
   const island = {...defaultPlayerIsland,...config.music.playerIsland}
   const volumeStyle = config.music.volumeStyle === 'compact' ? 'compact' : 'simple'
@@ -270,7 +263,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const {media, cover, error, fake, art} = player
   const [editingArt, editArt] = useState('')
   useEffect(() => editArt(''),[player.identity])
-  const [tone, setTone] = useState({ light:false, color:'165 108 148' })
+  const [tone, setTone] = useState({ light:false, color:'165 108 148', cover:'' })
+  // Keep the decoded artwork in place while it fades out over the forest.
+  const backdrop = media ? cover : tone.cover
   const online = !!config.music.onlineLyrics
   const priority = config.music.lyricsPriority === 'lines' ? 'lines' : 'words'
   const [setup, showSetup] = useState(!config.music.lyricsPriority)
@@ -313,7 +308,13 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     style={{'--art-color':tone.color} as CSSProperties}>
     <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
       full={full} toggle={toggleLyrics}/>
-    {media && setup && <LyricsSetup initial={priority} finish={value => {
+    {choosing && <ServicePicker selected={service} close={() => chooseService(false)}
+      choose={streamingService => {
+        update('music', {streamingService})
+        void afterSave()
+        chooseService(false)
+      }}/>}
+    {media && setup && !choosing && <LyricsSetup initial={priority} finish={value => {
       if (config.music.lyricsPriority !== value) {
         update('music', {lyricsPriority:value})
         void afterSave()
@@ -326,16 +327,17 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       pick={lyrics.pick} close={() => setLookup(null)}/>}
     {media && !fake && <input hidden ref={file} type="file" accept=".lrc,.txt" aria-label="Файл с текстом"
       onChange={e => { show(true); void lyrics.importFile(e.target.files?.[0]); e.target.value = '' }}/>}
-    <div className={'atmosphere' + (tone.light ? ' light' : '')} aria-hidden="true">
-      <img key={cover} src={cover} draggable={false} alt="" onAnimationEnd={e => refreshGlass(e.currentTarget)} onLoad={({currentTarget: img}) => {
+    <div className={'atmosphere' + (tone.light ? ' light' : '')} aria-hidden="true"
+      onTransitionEnd={() => { if (stage.current) followGlass(stage.current) }}>
+      {backdrop && <img key={backdrop} src={backdrop} draggable={false} alt="" onAnimationEnd={e => refreshGlass(e.currentTarget)} onLoad={({currentTarget: img}) => {
         refreshGlass(img)
         // Darken bright covers under the type without altering the sleeve itself.
         const ctx = document.createElement('canvas').getContext('2d')
         if (!ctx) return
         ctx.drawImage(img, 0, 0, 1, 1)
         const [r,g,b] = ctx.getImageData(0,0,1,1).data
-        setTone({light:r*.213 + g*.715 + b*.072 > 155, color:[r,g,b].join(' ')})
-      }}/>
+        setTone({light:r*.213 + g*.715 + b*.072 > 155, color:[r,g,b].join(' '), cover:backdrop})
+      }}/>}
     </div>
     {/* Only the atmosphere should appear in the refracted backdrop. */}
     <div className="player-tools" data-glass-skip="">
@@ -346,17 +348,17 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       <div className="player-actions">
         {example && <button className="leave-example" onClick={() => showExample(false)}>Выйти из примера</button>}
         <div ref={button} className="menu-anchor">
-          <GlassButtonGroup aria-label={media ? 'Текст и настройки' : 'Настройки'} material="clear" tint={.48} className="lyrics-tools">
-            {media && <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
-              disabled={!canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
+          <GlassButtonGroup aria-label="Текст и настройки" material="clear" tint={.48} className="lyrics-tools">
+            <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
+              disabled={!media || !canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
               title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
               <AlignCenter/><span>Фулл текст</span>
-            </GlassButtonGroupItem>}
-            {media && <GlassButtonGroupItem aria-pressed={visible && !full} aria-label="Текст песни"
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full} aria-label="Текст песни"
               onClick={() => { more(false); if (full) toggleLyrics(); else show(!visible) }}
-              title={full ? 'Текст с обложкой' : visible ? 'Скрыть текст' : 'Показать текст'}>
+              title={!media ? 'Текст песни' : full ? 'Текст с обложкой' : visible ? 'Скрыть текст' : 'Показать текст'}>
               <MessageSquareQuote/>
-            </GlassButtonGroupItem>}
+            </GlassButtonGroupItem>
             <GlassButtonGroupItem aria-label="Настройки плеера" title="Настройки плеера"
               aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => more(!menu)}>
               <Ellipsis/>
@@ -374,6 +376,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
           </SurfaceSettings>}
           {menu === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
             <div className="row"><strong>Настройки плеера</strong><button onClick={closeMenu} aria-label="Закрыть меню"><X size={18}/></button></div>
+            {native && <button className="choose-service" aria-haspopup="dialog" onClick={() => { closeMenu(); chooseService(true) }}>
+              <Music2/>Стриминговый сервис<small>{service?.name || 'Выбрать'}</small><ChevronRight/>
+            </button>}
             <button className="open-panel-settings" data-surface="glass" onClick={() => more('glass')}><SlidersHorizontal/>Стекло панели<ChevronRight/></button>
             <button className="open-panel-settings" data-surface="island" onClick={() => more('island')}><RectangleEllipsis/>Островок<ChevronRight/></button>
             <strong className="lyrics-heading" id="volume-heading">Регулятор громкости</strong>
@@ -417,9 +422,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
                 <p>Плюс показывает строки раньше, минус — позже.</p>
               </>}
               <p>Пробел — пауза. Стрелки ← и → перематывают на 5 секунд. С Shift они переключают треки.</p>
-              {native && <button onClick={() => { showExample(!example); show(true); more(false) }}>
-                <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
             </>}
+            {native && <button onClick={() => { showExample(!example); show(true); more(false) }}>
+              <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
           </section>}
         </div>
         <GlassButton className="exit-fullscreen w-10 !px-0" icon={<Minimize/>} tint={.48} pull={false}
@@ -454,6 +459,6 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       {visible && (lyrics.status === 'ready'
           ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}
-    </div> : !player.pending && <IdlePlayer error={error} preview={() => { show(true); showExample(true) }}/>}
+    </div> : !player.pending && <IdlePlayer error={error} service={service} select={() => chooseService(true)}/>}
   </div>
 }

@@ -85,9 +85,12 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
       invoke: async (method,args) => {
         if(method==='load'){
           args.defaults.music.lyricsPriority=localStorage.getItem('mockPriority') || priority
+          args.defaults.music.streamingService=localStorage.getItem('mockService')
           return args.defaults
         }
         if(method==='change' && args.changes.lyricsPriority)localStorage.setItem('mockPriority',args.changes.lyricsPriority)
+        if(method==='change' && args.changes.streamingService)localStorage.setItem('mockService',args.changes.streamingService)
+        if(method==='open_streaming_service' && window.launchError)throw Error('Service unavailable')
         if(method==='media_state'){
           if (window.accessDenied) throw Error('Access denied')
           return structuredClone(window.track)
@@ -127,7 +130,13 @@ const setTrack=(page,patch)=>page.evaluate(patch=>{
 async function checkIdle(page) {
   await page.locator('.no-session .idle-player').waitFor()
   assert.equal(await page.locator('.split,.solo,.full-lyrics,.source-name,.player-body,.sleeve,.record-label,.playback,.text-prompt,.song-text,.choose-art,.choose-sync,.offset,input[type=file],dialog').count(),0)
-  for (const name of ['Текст песни','Фулл текст','Найти текст','Найти вручную','Открыть LRC или TXT','Обложка трека'])
+  for (const name of ['Текст песни','Фулл текст']) {
+    assert(await btn(page,name).isVisible())
+    assert(await btn(page,name).isDisabled())
+  }
+  assert(await btn(page,'Настройки плеера').isEnabled())
+  assert(await page.locator('.music-stage').evaluate(el=>getComputedStyle(el).backgroundImage.includes('forest.svg')))
+  for (const name of ['Найти текст','Найти вручную','Открыть LRC или TXT','Обложка трека'])
     assert.equal(await btn(page,name).count(),0)
   assert.doesNotMatch(await page.locator('.music-stage').innerText(),/Текст не найден|Текст недоступен|Ищем текст|Без слов|не передало название/)
 }
@@ -138,10 +147,41 @@ try {
   for(const [width,height] of [[1440,900],[800,520],[390,844],[320,568],[1280,720]]){
     await setup.setViewportSize({width,height})
     const box=await setup.locator('.idle-player').boundingBox()
+    const toolbar=await setup.locator('.lyrics-tools').boundingBox()
+    assert(toolbar.x>=0 && toolbar.y+toolbar.height<box.y)
+    assert(await setup.locator('.idle-player button').evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1))
     assert(Math.abs(box.x+box.width/2-width/2)<2 && Math.abs(box.y+box.height/2-height/2)<2)
     assert(box.y>60 && box.x>=0 && box.x+box.width<=width)
     if(process.env.VITRA_PREVIEWS)await setup.screenshot({path:'.tools/idle-'+width+'.png'})
   }
+  const chooser=btn(setup,'Выберите стриминговый сервис')
+  const launch=btn(setup,'Включить стриминговый сервис')
+  await chooser.press('Enter')
+  await btn(setup,'Spotify').waitFor()
+  await setup.keyboard.press('Escape')
+  await setup.locator('.service-picker').waitFor({state:'hidden'})
+  assert(await chooser.evaluate(el=>document.activeElement===el))
+  await chooser.tap()
+  await btn(setup,'Яндекс Музыка').tap()
+  await launch.waitFor()
+  await setup.waitForFunction(()=>localStorage.getItem('mockService')==='yandex')
+  assert.equal((await calls(setup,'open_streaming_service')).length,0)
+  await setup.reload()
+  await launch.click()
+  assert.deepEqual(await calls(setup,'open_streaming_service'),[{service:'yandex'}])
+  await btn(setup,'Настройки плеера').click()
+  await setup.getByRole('button',{name:/Стриминговый сервис/}).click()
+  assert.equal(await btn(setup,'Яндекс Музыка').getAttribute('aria-pressed'),'true')
+  await btn(setup,'Spotify').click()
+  await setup.evaluate(()=>{window.launchError=true})
+  await launch.click()
+  await setup.getByText(/Не удалось открыть сервис/).waitFor()
+  await setup.evaluate(()=>{window.launchError=false})
+  await launch.click()
+  assert.equal((await calls(setup,'open_streaming_service')).at(-1).service,'spotify')
+  assert.equal(await setup.getByRole('alert').count(),0)
+  if(process.env.VITRA_PREVIEWS)await setup.screenshot({path:'.tools/idle-selected.png'})
+  console.log('PASS streaming service selection, persistence, keyboard, touch, launch and retry')
   await btn(setup,'Настройки плеера').click()
   await setup.locator('.text-menu').waitFor()
   await checkIdle(setup)
@@ -305,6 +345,7 @@ try {
   await p.getByText('Источник не передаёт позицию трека').waitFor()
   await p.evaluate(()=>{window.track=null;window.dispatchEvent(new Event('focus'))})
   await p.getByText('Что послушаем?').waitFor()
+  await btn(p,'Настройки плеера').click()
   await btn(p,'Пример без звука').click()
   await p.locator('.song-line.current').waitFor()
   await btn(p,'Выйти из примера').click()
@@ -379,7 +420,8 @@ try {
   })
   // The idle poll alone must restore the player, without focus or a user click.
   await btn(m,'Включить поиск').waitFor()
-  await m.waitForFunction(()=>window.appearances.includes('track-in') && window.appearances.includes('tools-in'))
+  await m.waitForFunction(()=>window.appearances.includes('track-in'))
+  await m.waitForFunction(()=>getComputedStyle(document.querySelector('.atmosphere')).opacity==='1')
   await btn(m,'Воспроизвести').waitFor()
   await m.waitForFunction(()=>!document.querySelector('.player-body').getAnimations().length)
   assert.equal(await m.locator('.record-label strong').textContent(),'Новая песня')
@@ -389,6 +431,7 @@ try {
   await btn(m,'Найти текст').waitFor()
   await setTrack(m,{title:'  '})
   await checkIdle(m)
+  await m.waitForFunction(()=>getComputedStyle(document.querySelector('.atmosphere')).opacity==='0')
   await m.keyboard.press('Escape')
   await m.emulateMedia({reducedMotion:'reduce'})
   await setTrack(m,{})

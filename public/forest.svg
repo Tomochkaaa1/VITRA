@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450" preserveAspectRatio="none">
+  <defs>
+    <filter id="shade" x="-25%" y="-50%" width="150%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="57"/>
+    </filter>
+    <filter id="light" x="-25%" y="-50%" width="150%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="38"/>
+    </filter>
+  </defs>
+  <rect width="800" height="450" fill="#0C0D0B"/>
+  <g filter="url(#shade)">
+    <path fill="#191D16" d="M-120-120H970V580H-120Z"/>
+    <path fill="#484D35" d="M-100-100H535C350 113 210 225-100 280Z"/>
+    <path fill="#66663B" d="M-120-100H380C363 83 105 93-100 248Z"/>
+    <path fill="#888451" d="M-60-45Q164 130 300 10Q53 103 20 182L-70 124Z"/>
+    <path fill="#303627" d="M935 63C724 120 686 261 386 366L883 585Z"/>
+    <path fill="#484D35" d="M900 214Q751 436 451 408L897 562Z"/>
+    <path fill="#888451" d="M905 233Q747 434 603 413L805 465Z"/>
+    <path fill="#0C0D0B" d="M-75 461C315 212 261 3 847 35C425 192 639 281 292 382Q530 374 906 547H-75Z"/>
+  </g>
+  <g filter="url(#light)">
+    <path fill="#888451" d="M-64-73Q69 109 219 41Q100 163-64 9Z"/>
+    <path fill="#B8BC83" opacity=".66" d="M54 144C120 29 216 85 315 18Q269 65 193 77Q97 101 54 144Z"/>
+    <path fill="#B8BC83" opacity=".72" d="M655 438C780 377 735 363 852 321Q772 422 655 438Z"/>
+  </g>
+</svg>

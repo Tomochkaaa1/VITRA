@@ -70,13 +70,51 @@ pub async fn open_player(app: AppHandle) -> Result<()> {
             .visible(false)
             .decorations(false)
             .fullscreen(true)
-            .background_color(tauri::window::Color(37, 16, 25, 255))
+            .background_color(tauri::window::Color(12, 13, 11, 255))
             .build()
             .map_err(err)?,
     };
     w.show().map_err(err)?;
     w.unminimize().map_err(err)?;
     w.set_focus().map_err(err)
+}
+
+// The webview supplies an identifier, never a command or an arbitrary URL.
+fn service_links(id: &str) -> Option<(Option<&'static str>, &'static str)> {
+    Some(match id {
+        "spotify" => (Some("spotify:"), "https://open.spotify.com/"),
+        "yandex" => (Some("yandexmusic://"), "https://music.yandex.ru/"),
+        "vk" => (None, "https://vk.com/music"),
+        "youtube" => (None, "https://music.youtube.com/"),
+        "apple" => (None, "https://music.apple.com/"),
+        _ => return None,
+    })
+}
+
+fn open_link(link: &str) -> bool {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let target: Vec<u16> = link.encode_utf16().chain([0]).collect();
+    let result = unsafe {
+        ShellExecuteW(null_mut(), null(), target.as_ptr(), null(), null(), SW_SHOWNORMAL)
+    };
+    result as isize > 32
+}
+
+#[tauri::command]
+pub fn open_streaming_service(window: WebviewWindow, service: String) -> Result<()> {
+    if window.label() != "player" {
+        return Err("Откройте плеер VITRA".into());
+    }
+    let (app, site) = service_links(&service).ok_or("Неизвестный сервис")?;
+    if let Some(uri) = app {
+        let classes = winreg::RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT);
+        let scheme = uri.split(':').next().unwrap();
+        if classes.open_subkey(format!(r"{scheme}\shell\open\command")).is_ok() && open_link(uri) {
+            return Ok(());
+        }
+    }
+    if open_link(site) { Ok(()) } else { Err("Не удалось открыть сервис".into()) }
 }
 
 fn current(manager: &SessionManager) -> Result<Option<Session>> {
@@ -245,6 +283,17 @@ pub async fn deezer_covers(app: AppHandle, window: WebviewWindow, term: String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_destinations() {
+        assert_eq!(service_links("spotify").unwrap().0, Some("spotify:"));
+        assert_eq!(service_links("yandex").unwrap().0, Some("yandexmusic://"));
+        for id in ["spotify", "yandex", "vk", "youtube", "apple"] {
+            assert!(service_links(id).unwrap().1.starts_with("https://"));
+        }
+        assert!(service_links("https://example.com").is_none());
+        assert!(service_links("").is_none());
+    }
 
     #[test]
     #[ignore = "Requires network access to the Deezer catalog"]
