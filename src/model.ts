@@ -48,7 +48,14 @@ export type Display = {
   left: number; top: number; right: number; bottom: number
 }
 export type Config = Record<Id, Widget> & { locked: boolean; wall: number; displays: Display[] }
-export const fonts = ['Manrope', 'Segoe UI', 'Arial', 'Georgia', 'Consolas']
+const systemFonts = ['Segoe UI', 'Arial', 'Georgia', 'Consolas']
+const fonts = ['Manrope', ...systemFonts]
+const playerFonts = ['Rubik', 'Manrope Variable', ...systemFonts]
+export const fontsFor = (id: Id) => id === 'music' ? playerFonts : fonts
+export function playerFont(font: string) {
+  const fallback = 'Rubik, "Segoe UI", sans-serif'
+  return font && font !== 'Rubik' ? `${JSON.stringify(font)}, ${fallback}` : fallback
+}
 export const defaults = (id: Id): Widget => ({
   monitor: '',
   centerX: false,
@@ -63,7 +70,7 @@ export const defaults = (id: Id): Widget => ({
   transparency: 72,
   blur: 14,
   glass: 80,
-  font: fonts[0],
+  font: fontsFor(id)[0],
   color: '#ffffff',
   face: 'Liquid',
   date: true,
@@ -130,6 +137,9 @@ export async function connect() {
     : JSON.parse(localStorage.getItem('vitra') || 'null') || structuredClone(initial)
   if (!config.displays?.length) config.displays = [previewDisplay]
   for (const id of ids) config[id] = { ...defaults(id), ...config[id] }
+  // Old versions saved "Manrope" even when no font was chosen. An explicit
+  // selection now uses the bundled family's full name, "Manrope Variable".
+  if (!config.music.font || config.music.font === 'Manrope') config.music.font = playerFonts[0]
   return config
 }
 export type Patch = { id: Id | 'general'; changes: Partial<Widget> & { locked?: boolean; wall?: number } }

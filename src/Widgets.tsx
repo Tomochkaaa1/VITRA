@@ -14,6 +14,7 @@ import {
   type Box,
   native,
   noteEditor,
+  playerFont,
   useNow,
   useNote,
   displayFor,
@@ -221,7 +222,7 @@ export function WidgetView({
     '--shade': alpha,
     '--ink': p.color,
     '--face-font': p.font === 'Manrope' ? undefined : p.font,
-    fontFamily: p.font === 'Manrope' ? 'Manrope Variable' : p.font,
+    fontFamily: id === 'music' ? playerFont(p.font) : p.font === 'Manrope' ? 'Manrope Variable' : p.font,
   } as CSSProperties
   return (
     <div style={vars} className="widget">

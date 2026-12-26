@@ -48,7 +48,7 @@
 .mini-progress output {
   position:absolute; pointer-events:none; transform:translateX(-50%); bottom:calc(100% + 5px);
   padding:2px 7px; color:white; background:#18151ef5; border-radius:8px; white-space:nowrap;
-  font:600 clamp(10px,8cqh,13px)/1.3 'Rubik',sans-serif; font-variant-numeric:tabular-nums;
+  font-weight:600; font-size:clamp(10px,8cqh,13px); line-height:1.3; font-variant-numeric:tabular-nums;
 }
 .mini-invite { display:flex; align-items:center; gap:1cqw; margin-top:4cqh; opacity:.84; font-size:min(3.65cqw,10cqh); font-weight:670 }
 .mini-invite svg { width: 1.1em; height:1.1em }
@@ -118,6 +118,9 @@
 }
 .music-stage.solo { --sleeve: min(78vw,52vh,800px) }
 .music-stage strong { font-weight:inherit }
+/* Keep the verse and the animated sync preview on the original stage typography. */
+.music-stage :is(.player-tools,.record,.idle-player,.service-picker,.lyrics-picker,.sync-settings,
+                 .text-prompt,.follow,.song-text small) { font-family:var(--player-font) }
 .atmosphere, .atmosphere::after, .atmosphere img { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 .atmosphere { overflow:hidden; z-index:-2; background:#221321; transform:translateZ(0); transition:opacity .65s ease }
 .no-session .atmosphere { opacity:0 }
@@ -143,7 +146,7 @@
 .music-stage.no-session { display:grid; place-items:center; padding:68px var(--gutter); overflow:auto; color:#f2f3ea }
 .idle-player {
   display:flex; flex-direction:column; align-items:center; text-align:center; min-width:0;
-  font-family:'SF Pro Display','Segoe UI Variable Display','Segoe UI',sans-serif; font-weight:400;
+  font-weight:400;
   animation:music-in .32s ease-out;
 }
 .idle-note {
@@ -180,7 +183,7 @@
 .service-option { display:flex; align-items:center; justify-content:space-between; width:100%; border-radius:14px; padding:12px 14px }
 .service-option:hover,.service-option[aria-pressed=true] { background:#b8bc8324 }
 .service-option svg { color:#b8bc83 }
-.service-picker p { margin:12px 8px 4px; font:14px/1.45 'Segoe UI',sans-serif; color:#f2f3eac9 }
+.service-picker p { margin:12px 8px 4px; font-weight:400; font-size:14px; line-height:1.45; color:#f2f3eac9 }
 @media (max-height:420px) {
   .idle-player .idle-note { display:none }
 }
@@ -371,7 +374,7 @@
 .text-menu .row strong,.text-menu .lyrics-heading { font-size:18px; letter-spacing:-.03em }
 .text-menu .lyrics-heading { display:block; padding-top:13px; margin-top:10px; border-top:1px solid #fff2 }
 .text-menu .toggle { margin:7px 0 }
-.text-menu p { font-family:'Segoe UI',sans-serif; font-weight:400; font-size:13px; line-height:1.4; margin:6px 0; color:#ffffffcb }
+.text-menu p { font-weight:400; font-size:13px; line-height:1.4; margin:6px 0; color:#ffffffcb }
 .text-menu > button { width:100%; border-radius:10px; margin:2px 0 }
 .text-menu .choose-art { flex-wrap:wrap; row-gap:4px }
 .text-menu .choose-art small { margin-left:auto; font-size:12px; color:#ffffffbd }
@@ -385,7 +388,7 @@
 .open-panel-settings svg:last-child { margin-left:auto; opacity:.72 }
 .text-menu.panel-settings { display:grid; gap:18px; padding-block:16px }
 .panel-settings .row, .panel-settings .toggle { margin:0 }
-.panel-settings .slider output { color:#d5c6ff }
+.panel-settings .slider output { color:#d5c6ff; font-family:inherit }
 .panel-settings .slider input[type=range] { height:24px; cursor:pointer }
 .panel-settings .reset-panel { justify-content:center; background:#ffffff12; border-radius:20px; margin:0 }
 .panel-settings .reset-panel:hover { background:#ffffff24 }

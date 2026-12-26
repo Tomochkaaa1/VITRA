@@ -3,7 +3,7 @@ import { Check, ChevronDown, FolderOpen, Plus, RotateCcw, SlidersHorizontal } fr
 import { invoke } from '@tauri-apps/api/core'
 import { Switch } from './components/liquid-glass/controls/Switch'
 import { RangeSlider } from './components/liquid-glass/controls/RangeSlider'
-import { bounds, defaults, type Display, fonts, native, readNote, report, type Id, type Widget } from './model'
+import { bounds, defaults, type Display, fontsFor, native, readNote, report, type Id, type Widget } from './model'
 
 const lavender = '#a38aff'
 const webgl = !!document.createElement('canvas').getContext('webgl2')
@@ -225,8 +225,8 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
             {id === 'clock' && p.face === 'Stretch' ? 'Шрифт даты' : 'Шрифт'}
             <span>
               <select value={p.font} onChange={(e) => edit({ font: e.target.value })}>
-                {fonts.map((f) => (
-                  <option key={f}>{f}</option>
+                {fontsFor(id).map((f) => (
+                  <option key={f} value={f}>{f === 'Manrope Variable' ? 'Manrope' : f}</option>
                 ))}
               </select>
               <ChevronDown size={16} />

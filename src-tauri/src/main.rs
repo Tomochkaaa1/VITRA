@@ -361,12 +361,13 @@ fn main() {
                             c["music"] = json!({
                                 "enabled": true, "x": 26, "y": 456, "w": 364, "h": 148,
                                 "panel": true, "transparency": 40, "blur": 22, "glass": 78,
-                                "font": "Manrope", "color": "#ffffff", "face": "Liquid",
+                                "color": "#ffffff", "face": "Liquid",
                                 "date": true, "seconds": false, "format24": true,
                                 "file": "Заметки.md", "graph": true, "onlineLyrics": false
                             });
                         }
                         let music = c["music"].as_object_mut().unwrap();
+                        music.entry("font").or_insert(json!("Rubik"));
                         music.entry("onlineArt").or_insert(json!(false));
                         music.entry("lyricsPriority").or_insert(Value::Null);
                         music.entry("streamingService").or_insert(Value::Null);

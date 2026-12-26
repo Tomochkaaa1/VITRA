@@ -7,9 +7,13 @@ import { GlassButton } from './components/liquid-glass/glass-button'
 import { GlassButtonGroup, GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
 import { GlassCard } from './components/liquid-glass/glass-card'
 import { followGlass } from './components/liquid-glass/glass-layer'
+import '@fontsource/rubik/400.css'
+import '@fontsource/rubik/500.css'
 import '@fontsource/rubik/600.css'
+import '@fontsource/rubik/700.css'
+import '@fontsource/rubik/800.css'
 import { Slider, Toggle } from './Controls'
-import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, report, type Config, type Update, type Widget } from './model'
+import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, playerFont, report, type Config, type Update, type Widget } from './model'
 import { useMedia, appName, openPlayer, type Action, type Playback } from './media'
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
@@ -305,7 +309,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const layout = !media ? 'no-session' : visible ? 'split' : 'solo'
   return <div ref={stage} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
       (media && full ? ' full-lyrics' : '')}
-    style={{'--art-color':tone.color} as CSSProperties}>
+    style={{'--art-color':tone.color, '--player-font':playerFont(config.music.font)} as CSSProperties}>
     <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
       full={full} toggle={toggleLyrics}/>
     {choosing && <ServicePicker selected={service} close={() => chooseService(false)}

@@ -81,8 +81,11 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
       playing:false,rate:1,shuffle:false,repeat:0,can:{toggle:true,seek:true,next:true,previous:true,repeat:true,shuffle:true}}
     window.track = idle ? null : structuredClone(window.sample)
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
-    window.__TAURI_INTERNALS__={ metadata:{currentWindow:{label:hash},currentWebview:{label:hash}}, transformCallback:()=>1,
+    const callbacks=[], listeners={}
+    window.patch=payload=>callbacks[listeners.patch]({payload})
+    window.__TAURI_INTERNALS__={ metadata:{currentWindow:{label:hash},currentWebview:{label:hash}}, transformCallback:fn=>callbacks.push(fn)-1,
       invoke: async (method,args) => {
+        if(method==='plugin:event|listen')return listeners[args.event]=args.handler
         if(method==='load'){
           args.defaults.music.lyricsPriority=localStorage.getItem('mockPriority') || priority
           args.defaults.music.streamingService=localStorage.getItem('mockService')
@@ -122,6 +125,13 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
   return page
 }
 const btn=(page,name)=>page.getByRole('button',{name,exact:true})
+const family=(page,selector)=>page.locator(selector).first().evaluate(el=>getComputedStyle(el).fontFamily)
+const rubik='Rubik, "Segoe UI", sans-serif'
+const georgia='Georgia, '+rubik
+async function changeFont(page,font){
+  await page.evaluate(font=>window.patch({id:'music',changes:{font}}),font)
+  await page.waitForFunction(font=>getComputedStyle(document.querySelector('.mini-player,.player-tools')).fontFamily.startsWith(font),font)
+}
 const calls=(page,method)=>page.evaluate(method=>window.calls.filter(v=>v.method===method).map(v=>v.args),method)
 const setTrack=(page,patch)=>page.evaluate(patch=>{
   window.track=patch && {...window.sample,...patch}
@@ -141,8 +151,35 @@ async function checkIdle(page) {
   assert.doesNotMatch(await page.locator('.music-stage').innerText(),/Текст не найден|Текст недоступен|Ищем текст|Без слов|не передало название/)
 }
 try {
+  const gallery=await surface('',1320,860,false)
+  const pickFont=gallery.locator('.font select')
+  assert.equal(await pickFont.inputValue(),'Manrope')
+  await btn(gallery,'Плеер').click()
+  assert.equal(await pickFont.inputValue(),'Rubik')
+  assert.equal(await family(gallery,'.mini-info strong'),rubik)
+  await pickFont.selectOption('Georgia')
+  await gallery.reload()
+  await btn(gallery,'Плеер').click()
+  assert.equal(await family(gallery,'.mini-info strong'),georgia)
+  await pickFont.selectOption({label:'Manrope'})
+  await gallery.reload()
+  await btn(gallery,'Плеер').click()
+  assert.equal(await family(gallery,'.mini-info strong'),'"Manrope Variable", '+rubik)
+  await btn(gallery,'Сбросить оформление').click()
+  assert.equal(await pickFont.inputValue(),'Rubik')
+  await gallery.evaluate(()=>{
+    const settings=JSON.parse(localStorage.getItem('vitra'))
+    settings.music.font='Manrope'
+    localStorage.setItem('vitra',JSON.stringify(settings))
+  })
+  await gallery.reload()
+  await btn(gallery,'Плеер').click()
+  assert.equal(await pickFont.inputValue(),'Rubik')
+  await gallery.close()
+  console.log('PASS music font default, selection, persistence, reset and migration')
   const setup=await surface('player',1280,720,true,null,true)
   await checkIdle(setup)
+  assert.equal(await family(setup,'.idle-player h2'),rubik)
   await setup.evaluate(()=>document.fonts.ready)
   for(const [width,height] of [[1440,900],[800,520],[390,844],[320,568],[1280,720]]){
     await setup.setViewportSize({width,height})
@@ -156,8 +193,11 @@ try {
   }
   const chooser=btn(setup,'Выберите стриминговый сервис')
   const launch=btn(setup,'Включить стриминговый сервис')
+  await changeFont(setup,'Georgia')
+  assert.equal(await family(setup,'.idle-player button'),georgia)
   await chooser.press('Enter')
   await btn(setup,'Spotify').waitFor()
+  assert.equal(await family(setup,'.service-picker p'),georgia)
   await setup.keyboard.press('Escape')
   await setup.locator('.service-picker').waitFor({state:'hidden'})
   assert(await chooser.evaluate(el=>document.activeElement===el))
@@ -192,6 +232,9 @@ try {
   await setTrack(setup,{})
   const dialog=setup.getByRole('dialog',{name:'Как подсвечивать текст?'})
   await dialog.waitFor()
+  await changeFont(setup,'Georgia')
+  assert.equal(await family(setup,'.sync-settings p'),georgia)
+  assert.equal(await family(setup,'.sync-example span'),rubik)
   assert(await setup.getByRole('radio',{name:'По словам'}).isChecked())
   for (const [width,height] of [[1920,1080],[320,568],[390,844],[768,1024],[640,400],[800,480]]) {
     await setup.setViewportSize({width,height})
@@ -301,6 +344,29 @@ try {
     })
     assert.deepEqual(font,['Rubik','600',true])
   }
+  const lyricStyles=()=>p.locator('.song-line.current').evaluate(el=>{
+    const s=getComputedStyle(el)
+    return [s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.letterSpacing,s.transition,s.animation,s.textShadow,s.transform]
+  })
+  const original=await lyricStyles()
+  await changeFont(p,'Georgia')
+  for (const selector of ['.record-label strong','.record-label span','.position button','.source-name','.full-lyrics-key span'])
+    assert.equal(await family(p,selector),georgia)
+  assert.deepEqual(await lyricStyles(),original)
+  await btn(p,'Настройки плеера').click()
+  assert.equal(await family(p,'.text-menu p'),georgia)
+  await btn(p,'Стекло панели').click()
+  assert.equal(await family(p,'.slider output'),georgia)
+  await p.keyboard.press('Escape')
+  await p.keyboard.press('Escape')
+  await btn(p,'Фулл текст').click()
+  assert.equal(await family(p,'.full-lyrics .record-label strong'),georgia)
+  assert.equal(await family(p,'.full-lyrics .song-line.current'),rubik)
+  const fullStyles=await lyricStyles()
+  await changeFont(p,'Rubik')
+  assert.deepEqual(await lyricStyles(),fullStyles)
+  await btn(p,'Фулл текст').click()
+  console.log('PASS live player font, control panel and unchanged lyrics in both layouts')
   await btn(p,'Текст песни').focus()
   await p.keyboard.press('ArrowRight')
   assert(await btn(p,'Настройки плеера').evaluate(el=>el===document.activeElement))
@@ -458,6 +524,10 @@ try {
   const lineY = y + height/2
   await w.mouse.move(x+width*.51,lineY)
   assert.equal(await bar.locator('output').textContent(),'0:48')
+  assert.equal(await family(w,'.mini-info strong'),rubik)
+  await changeFont(w,'Georgia')
+  assert.equal(await family(w,'.mini-info > span'),georgia)
+  assert.equal(await family(w,'.mini-progress output'),georgia)
   await w.mouse.click(x+width*.25,lineY)
   const seeks = async () => (await calls(w,'media_action')).filter(a=>a.action==='seek')
   assert.equal((await seeks()).length,1)
