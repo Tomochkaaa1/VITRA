@@ -1,0 +1,427 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
+  Repeat, Repeat1, Shuffle, Search, X, Music2, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
+import { GlassButton } from './components/liquid-glass/glass-button'
+import { GlassButtonGroup, GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
+import { GlassCard } from './components/liquid-glass/glass-card'
+import { followGlass } from './components/liquid-glass/glass-layer'
+import '@fontsource/rubik/600.css'
+import { Slider, Toggle } from './Controls'
+import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, report, type Config, type Update, type Widget } from './model'
+import { useMedia, appName, openPlayer, type Action, type Playback } from './media'
+import { SongText, TextPrompt, useLyrics } from './SongText'
+import { LyricsPicker } from './LyricsPicker'
+import { useLyricsView } from './useLyricsView'
+import { Volume } from './Volume'
+
+export { openPlayer }
+
+type Panel = typeof defaultPlayerGlass
+
+function PanelSurface({glass}: {glass: Panel}) {
+  const strength = glass.intensity / 100
+  const optics = useMemo(() => ({
+    tintColor:'#17121c', dark:{tintColor:'#17121c'}, borderColor:'#ffffff',
+    borderAlpha:.38 * strength, saturation:1 + .26 * strength,
+    bendMode:'bezel' as const, refraction:1.55 * strength, light:.24 * strength,
+    dispersion:.28 * strength,
+  }),[strength])
+  return <GlassCard aria-hidden="true" className="playback-glass" tint={1 - glass.transparency/100}
+    blur={glass.blur} optics={optics}/>
+}
+
+function SurfaceSettings({title, children, reset, back, close}: {
+  title: string; children: React.ReactNode; reset: () => void; back: () => void; close: () => void
+}) {
+  const first = useRef<HTMLButtonElement>(null)
+  useEffect(() => { first.current?.focus({preventScroll:true}) },[])
+  return <section id="player-settings" className="text-menu panel-settings" aria-label={title}>
+    <div className="row">
+      <button ref={first} onClick={back} aria-label="Назад к настройкам"><ChevronLeft/></button>
+      <strong>{title}</strong>
+      <button onClick={close} aria-label="Закрыть меню"><X/></button>
+    </div>
+    {children}
+    <button className="reset-panel" onClick={reset}><RotateCcw/>Сбросить оформление</button>
+  </section>
+}
+
+// Refresh after a cover change, including when reduced motion skips the fade.
+function refreshGlass(image: HTMLImageElement) {
+  const stage = image.closest('.music-stage')
+  if (stage) followGlass(stage)
+}
+
+const ms = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
+const progress = (at: number, duration: number) => ({'--progress': (duration ? at / duration * 100 : 0) + '%'}) as CSSProperties
+
+function TrackIcon({kind}: { kind: 'previous' | 'next' | 'play' | 'pause' }) {
+  return <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+    {kind === 'pause' ? <>
+      <rect x="6" y="3" width="7.5" height="26" rx="2.1"/><rect x="18.5" y="3" width="7.5" height="26" rx="2.1"/>
+    </> : kind === 'play'
+      ? <path d="M6.5 5.2Q6.5 1.4 10 3.2L28 14Q31 16 28 18L10 28.8Q6.5 30.6 6.5 26.8Z"/>
+      : <g transform={kind === 'previous' ? 'translate(32 0) scale(-1 1)' : ''}>
+        <path d="M1 7Q1 4.1 3.8 5.8L15 13.9V7Q15 4.1 17.8 5.8L30.2 14.4Q32 16 30.2 17.6L17.8 26.2Q15 27.9 15 25V18.1L3.8 26.2Q1 27.9 1 25Z"/>
+      </g>}
+  </svg>
+}
+
+function Transport({player, compact = false}: {player: Playback; compact?: boolean}) {
+  const { media, act } = player
+  const control = (key: Action, label: string, icon: React.ReactNode, on?: boolean) =>
+    <button className={'key-' + key} aria-label={label} title={label} aria-pressed={on}
+      disabled={!media?.can[key]} onClick={() => act(key)}>{icon}</button>
+  return <div role="group" aria-label="Управление воспроизведением" className={'transport' + (compact ? ' compact' : '')} onClick={e => e.stopPropagation()}>
+    {!compact && control('shuffle','Перемешать',<Shuffle/>,!!media?.shuffle)}
+    {control('previous','Предыдущий трек',<TrackIcon kind="previous"/>)}
+    {control('toggle', media?.playing ? 'Пауза' : 'Воспроизвести',<TrackIcon kind={media?.playing ? 'pause' : 'play'}/>)}
+    {control('next','Следующий трек',<TrackIcon kind="next"/>)}
+    {!compact && control('repeat',media?.repeat === 1 ? 'Повтор трека' : 'Повтор',media?.repeat === 1 ? <Repeat1/> : <Repeat/>,!!media?.repeat)}
+  </div>
+}
+
+function Position({player, compact = false, inert = false}: {player: Playback; compact?: boolean; inert?: boolean}) {
+  const {media, now, act} = player
+  const [preview, scrub] = useState<number | null>(null)
+  const [hover, hint] = useState<number | null>(null)
+  const [total, showTotal] = useState(false)
+  const drag = useRef<number | null>(null)
+  const duration = media?.duration || 0
+  const enabled = !inert && !!media?.can.seek && duration > 0
+  const at = Math.min(preview ?? now, duration)
+  function cancel() {
+    drag.current = null
+    scrub(null)
+    hint(null)
+  }
+  function finish(e: PointerEvent<HTMLInputElement>) {
+    if (drag.current !== e.pointerId) return
+    const to = Number(e.currentTarget.value)
+    cancel()
+    if (enabled) void act('seek', to)
+  }
+  const pointer = preview ?? hover
+  return <div className={compact ? 'mini-progress' : 'position'} style={progress(at, duration)}>
+    {pointer !== null && enabled &&
+      <output aria-hidden="true" style={{left:'clamp(28px,' + pointer/duration*100 + '%,100% - 28px)'}}>{ms(pointer)}</output>}
+    <input type="range" min={0} step={0.1} max={duration || 1} aria-label="Позиция трека" aria-valuetext={ms(at)}
+      value={at} disabled={!enabled} onPointerDown={e => {
+        if (!enabled || e.button !== 0 || !e.isPrimary) return
+        drag.current = e.pointerId
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={e => {
+        if (!enabled || e.pointerType === 'touch' || drag.current !== null) return
+        const box = e.currentTarget.getBoundingClientRect()
+        hint(Math.max(0, Math.min(1,(e.clientX-box.left)/box.width)) * duration)
+      }}
+      onPointerLeave={() => hint(null)}
+      onChange={e => drag.current !== null ? scrub(+e.target.value) : void act('seek', +e.target.value)}
+      onKeyDown={e => {
+        if (['ArrowLeft','ArrowRight'].includes(e.key)) {
+          e.preventDefault()
+          void act('seek', at + (e.key === 'ArrowLeft' ? -5 : 5))
+        }
+      }}
+      onPointerUp={finish} onLostPointerCapture={cancel} onPointerCancel={cancel}/>
+    {!compact && <div><span>{duration ? ms(at) : '–:––'}</span>
+      <button disabled={!duration} onClick={() => showTotal(!total)}
+        title={total ? 'Показать оставшееся время' : 'Показать длительность'}>
+        {duration ? total ? ms(duration) : '−' + ms(Math.max(0,duration-at)) : '–:––'}
+      </button>
+    </div>}
+  </div>
+}
+
+export function MusicWidget({inert, panel}: {inert: boolean; panel: boolean}) {
+  const player = useMedia(false, false, inert)
+  const {media, cover, error} = player
+  const title = media?.title || (error ? 'Нет доступа' : media ? appName(media.source) : 'Включите музыку')
+  const artist = media?.artist || (media ? appName(media.source) : error ? 'Открыть плеер' : 'Spotify, Яндекс Музыка…')
+  return <div className={'mini-player' + (panel ? ' with-art' : '') + (!media ? ' resting' : '')}>
+    {panel && <img className="mini-mist" src={cover} alt="" draggable={false}/>}
+    {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
+    <img className="mini-cover" src={cover} alt="" draggable={false}/>
+    <div className="mini-info">
+      <strong>{title}</strong><span>{artist}</span>
+      {media && <Position key={player.identity} player={player} compact inert={inert}/>}
+      {media && !inert && <Transport player={player} compact/>}
+      {!media && <div className="mini-invite">Открыть плеер <ArrowUpRight size={15}/></div>}
+    </div>
+  </div>
+}
+
+export function MusicOptions({p, update}: { p: Widget; update: Update }) {
+  return <section className="music-options">
+    <div className="row">
+      <button className="pill" onClick={openPlayer}><Maximize2/>Открыть плеер</button>
+      <Toggle label="Искать текст в LRCLIB" on={!!p.onlineLyrics}
+        change={onlineLyrics => update('music', {onlineLyrics})}/>
+    </div>
+    <p>Запустите музыку в приложении или браузере. Нажмите на обложку, чтобы открыть плеер на весь экран.</p>
+    <p>При поиске текста в LRCLIB отправляются название и исполнитель. Свой файл LRC или TXT можно открыть в меню плеера.</p>
+    <Toggle label="Крупные обложки из сети" on={!!p.onlineArt} change={onlineArt => update('music', {onlineArt})}/>
+    <p>Полноэкранный плеер ищет обложку по названию трека и исполнителю сначала в iTunes, затем при необходимости в Deezer.</p>
+  </section>
+}
+
+function ArtworkDialog({player, close}: {player: Playback; close: () => void}) {
+  const box = useRef<HTMLDialogElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const [warning, warn] = useState('')
+  const {art,cover,save} = player
+  useEffect(() => {
+    const dialog = box.current!
+    dialog.showModal()
+    return () => dialog.close()
+  },[])
+  async function replace(data: File | null) {
+    warn('')
+    try { await save(data) }
+    catch (e) { warn((e as Error).message) }
+  }
+  return <dialog ref={box} className="lyrics-picker artwork-dialog" aria-label="Обложка трека"
+    onCancel={e => {e.preventDefault(); close()}} onClick={e => {if (e.target === box.current) close()}}>
+    <div className="picker-body">
+      <div className="picker-head"><h2>Обложка трека</h2>
+        <button aria-label="Закрыть обложку" onClick={close}><X size={18}/></button>
+      </div>
+      <div className="art-details">
+        <img src={cover} alt=""/>
+        <div><strong>{player.media?.title}</strong>
+          <p>{art ? art.origin + ' · ' + art.width + ' × ' + art.height : 'Иллюстрация VITRA'}</p>
+        </div>
+      </div>
+      <div className="art-file">
+        <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Файл обложки"
+          onChange={e => {const item = e.target.files?.[0]; if (item) void replace(item); e.target.value = ''}}/>
+        <button onClick={() => file.current?.click()}><FileUp size={18}/>Выбрать файл</button>
+        {art?.origin === 'Свой файл' && <button onClick={() => void replace(null)}><RotateCcw size={17}/>Сбросить</button>}
+      </div>
+      <p role="status">{warning || 'JPG, PNG или WebP до 12 МБ. Файл сохранится на этом компьютере для текущего трека.'}</p>
+    </div>
+  </dialog>
+}
+
+function Keyboard({player, close, menu, hide, full, toggle}: {
+  player: Playback; close: () => void; menu: boolean; hide: () => void; full: boolean; toggle: () => void
+}) {
+  const latest = useRef({player, close, menu, hide, full, toggle})
+  latest.current = {player, close, menu, hide, full, toggle}
+  useEffect(() => {
+    function key(e: globalThis.KeyboardEvent) {
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
+      const {player, close, menu, hide, full, toggle} = latest.current
+      if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) menu ? hide() : full ? toggle() : close(); return }
+      if (e.altKey || e.ctrlKey || e.metaKey || menu || (e.target as Element).closest('textarea,select,input:not([type=range])')) return
+      if (e.code === 'KeyF') { if (!e.repeat) toggle(); return }
+      if ((e.target as Element).closest('input,[role="toolbar"],.volume-control')) return
+      if (e.code === 'Space' && !(e.target as Element).closest('button:focus-visible')) {
+        e.preventDefault()
+        if (!e.repeat) void player.act('toggle')
+      } else if (['ArrowLeft','ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        const forward = e.key === 'ArrowRight'
+        if (e.shiftKey) void player.act(forward ? 'next' : 'previous')
+        else void player.act('seek', player.now + (forward ? 5 : -5))
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  return null
+}
+
+export function Player({ config, update, dismiss }: {config: Config; update: Update; dismiss: () => void}) {
+  const [example, showExample] = useState(false)
+  const [visible, show] = useState(true)
+  const [menu, more] = useState<boolean | 'glass' | 'island'>(false)
+  const glass = {...defaultPlayerGlass,...config.music.playerGlass}
+  const island = {...defaultPlayerIsland,...config.music.playerIsland}
+  const volumeStyle = config.music.volumeStyle === 'compact' ? 'compact' : 'simple'
+  const setGlass = (patch: Partial<Panel>) => update('music',{playerGlass:{...glass,...patch}})
+  const setIsland = (patch: Partial<typeof defaultPlayerIsland>) => update('music',{playerIsland:{...island,...patch}})
+  const player = useMedia(true, example, false, !!config.music.onlineArt)
+  const {media, cover, error, fake, art} = player
+  const [editingArt, editArt] = useState('')
+  useEffect(() => editArt(''),[player.identity])
+  const [tone, setTone] = useState({ light:false, color:'165 108 148' })
+  const online = !!config.music.onlineLyrics
+  const lyrics = useLyrics(player, online, visible)
+  const {stage, full, toggle} = useLyricsView(visible && !!(media || lyrics.picked))
+  const canFocus = full || (visible && lyrics.status === 'ready')
+  function toggleLyrics() {
+    if (!canFocus) return
+    more(false)
+    toggle()
+  }
+  const [lookup, setLookup] = useState<string | null>(null)
+  useEffect(() => { setLookup(null) }, [lyrics.key, fake])
+  const file = useRef<HTMLInputElement>(null)
+  const button = useRef<HTMLDivElement>(null)
+  const closeMenu = () => { more(false); button.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus() }
+  function backToMenu() {
+    more(true)
+    requestAnimationFrame(() => button.current?.querySelector<HTMLButtonElement>('[data-surface="' + menu + '"]')?.focus())
+  }
+  function load() { more(false); file.current?.click() }
+  function find() { more(false); show(true); setLookup(lyrics.key) }
+  function setOnline(onlineLyrics: boolean) { update('music', {onlineLyrics}) }
+  async function close() {
+    await afterSave()
+    if (native) await getCurrentWindow().close().catch(report)
+    else dismiss()
+  }
+  useEffect(() => {
+    if (!menu) return
+    const outside = (e: globalThis.PointerEvent) => { if (!button.current?.contains(e.target as Node)) more(false) }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [menu])
+  const artist = media?.artist || lyrics.artist || (media ? appName(media.source) : 'VITRA')
+  const album = media?.album && media.album !== media.title && media.album !== artist ? media.album : ''
+  return <div ref={stage} className={'music-stage ' + (visible ? 'split' : 'solo') + (media?.playing ? ' playing' : '') +
+      (full ? ' full-lyrics' : '') + (!media ? ' no-session' : '')}
+    style={{'--art-color':tone.color, '--art-limit':art ? Math.round(art.side * 1.25 / devicePixelRatio) + 'px' : '100%'} as CSSProperties}>
+    <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
+      full={full} toggle={toggleLyrics}/>
+    {player.canSave && editingArt === player.identity && <ArtworkDialog player={player} close={() => editArt('')}/>}
+    {lookup === lyrics.key && !fake && <LyricsPicker
+      song={media || (lyrics.title ? {title:lyrics.title, artist:lyrics.artist || '', album:'', duration:0} : null)}
+      pick={lyrics.pick} close={() => setLookup(null)}/>}
+    <input hidden ref={file} type="file" accept=".lrc,.txt" aria-label="Файл с текстом"
+      onChange={e => { show(true); void lyrics.importFile(e.target.files?.[0]); e.target.value = '' }}/>
+    <div className={'atmosphere' + (tone.light ? ' light' : '')} aria-hidden="true">
+      <img key={cover} src={cover} draggable={false} alt="" onAnimationEnd={e => refreshGlass(e.currentTarget)} onLoad={({currentTarget: img}) => {
+        refreshGlass(img)
+        // Darken bright covers under the type without altering the sleeve itself.
+        const ctx = document.createElement('canvas').getContext('2d')
+        if (!ctx) return
+        ctx.drawImage(img, 0, 0, 1, 1)
+        const [r,g,b] = ctx.getImageData(0,0,1,1).data
+        setTone({light:r*.213 + g*.715 + b*.072 > 155, color:[r,g,b].join(' ')})
+      }}/>
+    </div>
+    {/* Only the atmosphere should appear in the refracted backdrop. */}
+    <div className="player-tools" data-glass-skip="">
+      <div className="source-name">
+        <i className="equalizer" aria-hidden="true"><i/><i/><i/><i/><i/></i>
+        <span>{media ? appName(media.source) : 'VITRA'}</span>
+      </div>
+      <div className="player-actions">
+        {example && <button className="leave-example" onClick={() => showExample(false)}>Выйти из примера</button>}
+        <div ref={button} className="menu-anchor">
+          <GlassButtonGroup aria-label="Текст и настройки" material="clear" tint={.48} className="lyrics-tools">
+            <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
+              disabled={!canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
+              title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
+              <AlignCenter/><span>Фулл текст</span>
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-pressed={visible && !full} aria-label="Текст песни"
+              onClick={() => { more(false); if (full) toggleLyrics(); else show(!visible) }}
+              title={full ? 'Текст с обложкой' : visible ? 'Скрыть текст' : 'Показать текст'}>
+              <MessageSquareQuote/>
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-label="Настройки плеера" title="Настройки плеера"
+              aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => more(!menu)}>
+              <Ellipsis/>
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
+          {menu === 'glass' && <SurfaceSettings title="Стекло панели" reset={() => setGlass(defaultPlayerGlass)} close={closeMenu} back={backToMenu}>
+            <Slider label="Прозрачность" value={glass.transparency} change={transparency => setGlass({transparency})}/>
+            <Slider label="Размытие" value={glass.blur} max={40} unit=" px" change={blur => setGlass({blur})}/>
+            <Slider label="Интенсивность стекла" value={glass.intensity} change={intensity => setGlass({intensity})}/>
+          </SurfaceSettings>}
+          {menu === 'island' && <SurfaceSettings title="Островок" reset={() => setIsland(defaultPlayerIsland)} close={closeMenu} back={backToMenu}>
+            <Slider label="Матовость" value={island.matte} change={matte => setIsland({matte})}/>
+            <Slider label="Прозрачность" value={island.transparency} change={transparency => setIsland({transparency})}/>
+            <Slider label="Блики" value={island.rim} change={rim => setIsland({rim})}/>
+          </SurfaceSettings>}
+          {menu === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
+            <div className="row"><strong>Настройки плеера</strong><button onClick={closeMenu} aria-label="Закрыть меню"><X size={18}/></button></div>
+            <button className="open-panel-settings" data-surface="glass" onClick={() => more('glass')}><SlidersHorizontal/>Стекло панели<ChevronRight/></button>
+            <button className="open-panel-settings" data-surface="island" onClick={() => more('island')}><RectangleEllipsis/>Островок<ChevronRight/></button>
+            <strong className="lyrics-heading" id="volume-heading">Регулятор громкости</strong>
+            <div className="volume-options" role="group" aria-labelledby="volume-heading">
+              <button aria-pressed={volumeStyle === 'simple'} onClick={() => update('music',{volumeStyle:'simple'})}>Простой</button>
+              <button aria-pressed={volumeStyle === 'compact'} onClick={() => update('music',{volumeStyle:'compact'})}>Компактный</button>
+            </div>
+            <p>В режиме «Фулл текст» шкала всегда открывается над панелью.</p>
+            <strong className="lyrics-heading">Обложка</strong>
+            <Toggle label="Крупные обложки из сети" on={!!config.music.onlineArt} change={onlineArt => update('music',{onlineArt})}/>
+            <p>Название трека и исполнитель передаются в iTunes. Если подходящей обложки нет, плеер проверит Deezer.</p>
+            {player.message && <p role="status">{player.message}</p>}
+            {player.canSave && <button className="choose-art" aria-label="Обложка трека" aria-haspopup="dialog"
+              onClick={() => { closeMenu(); editArt(player.identity) }}>
+              <ImageIcon/>Выбрать файл
+              {art && <small>{art.origin} · {art.width} × {art.height}</small>}
+            </button>}
+            <strong className="lyrics-heading">Текст песни</strong>
+            {!fake && <>
+              <Toggle label="Искать в LRCLIB" on={online} change={setOnline}/>
+              <p>Для автопоиска в LRCLIB передаются название песни и исполнитель.</p>
+              {!lyrics.local && <button onClick={find}><Search/>Найти текст</button>}
+              {lyrics.source && <p>{lyrics.source} · {lyrics.sheet.lines.some(l => l.words) ? 'По словам' :
+                lyrics.sheet.timed ? 'По строкам' : 'Без меток'}</p>}
+              {lyrics.picked && <button onClick={() => { lyrics.reload(); more(false) }}>
+                <RotateCcw/>Сбросить выбор</button>}
+              <button onClick={load} disabled={!media?.title}><FileUp/>Открыть LRC или TXT</button>
+              {lyrics.local && <button onClick={lyrics.remove}><Trash2/>Убрать свой текст</button>}
+            </>}
+            {lyrics.sheet.timed && !!media?.duration && <>
+              <div className="offset">
+                <button aria-label="Замедлить текст" onClick={() => lyrics.changeOffset(lyrics.offset-0.2)}><Minus/></button>
+                <button onClick={() => lyrics.changeOffset(0)} title="Сбросить сдвиг">Сдвиг {lyrics.offset > 0 ? '+' : ''}{lyrics.offset.toFixed(1)} с</button>
+                <button aria-label="Ускорить текст" onClick={() => lyrics.changeOffset(lyrics.offset+0.2)}><Plus/></button>
+              </div>
+              <p>Плюс показывает строки раньше, минус — позже.</p>
+            </>}
+            <p>Пробел — пауза. Стрелки ← и → перематывают на 5 секунд. С Shift они переключают треки.</p>
+            {native && <button onClick={() => { showExample(!example); show(true); more(false) }}>
+              <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
+          </section>}
+        </div>
+        <GlassButton className="exit-fullscreen w-10 !px-0" icon={<Minimize/>} tint={.48} pull={false}
+          aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" onClick={close}/>
+      </div>
+    </div>
+    <div className="player-body" data-glass-skip="">
+      <div className="record">
+        <div className="sleeve" aria-hidden={full}>
+          <img src={cover} key={cover} draggable={false} alt={media?.album ? 'Обложка «' + media.album + '»' : ''}/>
+        </div>
+        <div className="record-data"
+          style={{'--panel-shine':glass.intensity/100, '--panel-tint':1-glass.transparency/100,
+            '--panel-frost':glass.blur + 'px'} as CSSProperties}>
+          <div className="record-label">
+            <strong title={media?.title || lyrics.title}>{media?.title || lyrics.title || (media ? appName(media.source) : error ? 'Нет доступа к музыке' : 'Включите музыку')}</strong>
+            <span title={album ? artist + ' · ' + album : artist}>{artist}{album && <span className="album-name"> · {album}</span>}</span>
+          </div>
+          {media && <div className="playback" style={{'--island-matte':island.matte/100,
+            '--island-tint':1-island.transparency/100, '--island-rim':island.rim/100} as CSSProperties}>
+            <PanelSurface key={cover} glass={glass}/>
+            <Position key={player.identity} player={player}/>
+            <Transport player={player}/>
+            <Volume key={fake ? 'demo' : media.source} source={media.source} demo={fake}
+              mode={full ? 'lyrics' : volumeStyle}/>
+          </div>}
+        </div>
+        {!media && lyrics.picked && <GlassButton onClick={find} icon={<Search/>}>Найти текст</GlassButton>}
+        {!media && !visible && !lyrics.picked && <GlassButton onClick={() => show(true)}>Как подключить музыку</GlassButton>}
+      </div>
+      {visible && (!media && !lyrics.picked
+        ? <section className="text-prompt empty">
+            <h2>{error ? 'Проверьте доступ Windows' : 'Что послушаем?'}</h2>
+            <p>{error ? 'Не удалось прочитать медиасессию. Запустите VITRA от обычного пользователя и снова включите музыку.'
+              : 'Включите трек в Spotify, Яндекс Музыке или браузере. Когда Windows увидит воспроизведение, песня появится здесь.'}</p>
+            <div><GlassButton onClick={find} icon={<Search/>} iconPosition="start" size="lg">Найти текст</GlassButton>
+              <button className="import-link" onClick={() => showExample(true)}><Music2/>Пример без звука</button></div>
+          </section>
+        : lyrics.status === 'ready'
+          ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full}/>
+          : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}
+    </div>
+  </div>
+}

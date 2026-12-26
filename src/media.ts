@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { native, report } from './model'
+import { useArtwork } from './artwork'
+import type { Song } from './lyrics'
+
+export type Action = 'toggle' | 'previous' | 'next' | 'seek' | 'shuffle' | 'repeat'
+export type Media = Song & {
+  source: string; position: number; playing: boolean; rate: number; shuffle: boolean
+  repeat: number; can: Record<Action, boolean>
+}
+type Snapshot = Media & { stamp: number }
+const demo: Media = {
+  source: 'Пример без звука', title: 'На краю лета', artist: 'VITRA', album: '',
+  duration: 96, position: 34.2, playing: true, rate: 1, shuffle: false, repeat: 0,
+  can: { seek: true, toggle: true, previous: false, next: false, shuffle: false, repeat: false },
+}
+
+export const sampleLyrics = [
+  'В окнах гаснет свет', 'Поезд уходит к морю', 'И на ладони билет', 'Сложенный вдвое',
+  'Маяк зажёгся вдали', 'Ветер играет с волною', 'Мы до обрыва дошли', 'И замерли над водою',
+  'На краю лета', 'Солнце касается волн', 'Пока ты стоишь рядом', 'Я помню дорогу домой',
+  'На краю лета', 'В медленном танце теней', 'Мне хватит минуты света', 'Чтобы запомнить весь день',
+  'Первый фонарь за спиной', 'На горизонте лодка', 'Мы заберём с собой', 'Следы на старой плёнке',
+  'На краю лета', 'Солнце касается волн', 'Пока ты стоишь рядом', 'Я помню дорогу домой',
+].map((s, i) => '[' + Math.floor(i / 15) + ':' + String(i * 4 % 60).padStart(2, '0') + '.00]' + s).join('\n')
+
+export function appName(source: string) {
+  if (/spotify/i.test(source)) return 'Spotify'
+  if (/(yandex|яндекс).*music|music.*yandex/i.test(source)) return 'Яндекс Музыка'
+  if (/applemusic/i.test(source)) return 'Apple Music'
+  if (/chrome/i.test(source)) return 'Chrome'
+  if (/firefox/i.test(source)) return 'Firefox'
+  if (/msedge/i.test(source)) return 'Microsoft Edge'
+  if (/zunemusic/i.test(source)) return 'Медиаплеер'
+  return source.split(/[\\/]/).at(-1)!.split(/[!_]/)[0].replace(/\.exe$/i, '') || 'Windows'
+}
+
+export function openPlayer() {
+  if (native) void invoke('open_player').catch(report)
+  else window.dispatchEvent(new Event('show-player'))
+}
+function position(s: Snapshot) {
+  const pos = s.position + (s.playing ? (performance.now() - s.stamp) * s.rate / 1000 : 0)
+  return Math.min(s.duration, Math.max(0, pos))
+}
+
+export function useMedia(full: boolean, example = false, inert = false, onlineArt = false) {
+  const fake = example || !native
+  const [media, setMedia] = useState<Snapshot | null>(null)
+  const [error, setError] = useState(false)
+  const [now, setNow] = useState(0)
+  const refresh = useRef<() => void>(() => {})
+  const busy = useRef<Action | null>(null)
+  const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album]) : ''
+  useEffect(() => {
+    let alive = true, timer = 0, serial = 0
+    setError(false)
+    setMedia(null)
+    if (fake) {
+      setMedia({ ...demo, playing: !inert, stamp: performance.now() })
+      return
+    }
+    let errors = 0
+    async function read() {
+      if (!alive) return
+      clearTimeout(timer)
+      const ticket = ++serial
+      let delay = full ? 850 : 1500
+      try {
+        const next = await invoke<Media | null>('media_state')
+        if (!alive || ticket !== serial || busy.current === 'seek') return
+        setMedia(next ? { ...next, stamp: performance.now() } : null)
+        setError(false)
+        errors = 0
+        if (!next) delay = 2000
+      } catch {
+        if (alive && ticket === serial && ++errors >= 2) {
+          setMedia(null)
+          setError(true)
+          delay = 3000
+        }
+      } finally {
+        if (alive && ticket === serial) timer = window.setTimeout(read, delay)
+      }
+    }
+    refresh.current = read
+    void read()
+    window.addEventListener('focus', read)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      window.removeEventListener('focus', read)
+      refresh.current = () => {}
+    }
+  }, [fake, full, inert])
+
+  const artwork = useArtwork(media, identity, fake, full && onlineArt)
+
+  useEffect(() => {
+    if (!media) { setNow(0); return }
+    const tick = () => {
+      const t = position(media)
+      setNow(t)
+      if (fake && t >= media.duration && media.playing)
+        setMedia({ ...media, stamp: performance.now(), position: 0 })
+    }
+    tick()
+    if (media.playing && media.duration && !inert) {
+      const timer = setInterval(tick, full ? 90 : 400)
+      return () => clearInterval(timer)
+    }
+  }, [media, fake, full, inert])
+
+  async function act(action: Action, at?: number) {
+    if (!media?.can[action] || busy.current) return
+    const next = action === 'seek' ? Math.min(media.duration, Math.max(0, at ?? 0)) : position(media)
+    if (fake) {
+      setMedia({ ...media, position: next, stamp: performance.now(), playing: action === 'toggle' ? !media.playing : media.playing })
+      return
+    }
+    busy.current = action
+    if (action === 'seek') {
+      // Rebase the local clock so its next tick can't undo the preview while Windows responds.
+      setMedia({ ...media, position: next, stamp: performance.now() })
+      setNow(next)
+    }
+    try {
+      await invoke('media_action', { action, source: media.source, at: action === 'seek' ? next : at })
+      window.setTimeout(() => refresh.current(), 150)
+    } catch {
+      if (action === 'seek') {
+        setMedia(media)
+        refresh.current()
+      }
+      report('Приложение не выполнило команду. Проверьте активный плеер Windows.')
+    } finally { busy.current = null }
+  }
+  return { media, ...artwork, error, now, act, identity, fake }
+}
+export type Playback = ReturnType<typeof useMedia>

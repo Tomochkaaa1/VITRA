@@ -1,0 +1,242 @@
+import { useEffect, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { normalizeSong, type Song } from './lyrics'
+import type { Media } from './media'
+
+type Origin = 'Windows' | 'iTunes' | 'Deezer' | 'Свой файл'
+type Art = { url: string; width: number; height: number; side: number; origin: Origin; sample: Uint8ClampedArray }
+const limit = 12 * 1024 * 1024
+
+// Keep the bytes intact. The small canvas is only a fingerprint for matching releases.
+async function decode(blob: Blob, origin: Origin): Promise<Art> {
+  if (!blob.size || blob.size > limit) throw new Error('size')
+  const url = URL.createObjectURL(blob)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    const { naturalWidth: width, naturalHeight: height } = img
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 8
+    const ctx = canvas.getContext('2d')!
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(img, 0, 0, 8, 8)
+    return { url, width, height, side: Math.min(width,height), origin, sample: ctx.getImageData(0,0,8,8).data }
+  } catch (e) {
+    URL.revokeObjectURL(url)
+    throw e
+  }
+}
+
+function sameArt(a: Art, b: Art) {
+  let diff = 0
+  for (let i = 0; i < a.sample.length; i++) {
+    if (i % 4 !== 3) diff += Math.abs(a.sample[i] - b.sample[i])
+  }
+  return diff / (8 * 8 * 3) < 24
+}
+
+// Only the user's own files persist. Separate tracks with the same name by artist and album.
+async function stored(key: string, value?: Blob | null): Promise<Blob | undefined> {
+  const db = await new Promise<IDBDatabase>((resolve,reject) => {
+    const open = indexedDB.open('vitra-art',1)
+    open.onupgradeneeded = () => open.result.createObjectStore('covers')
+    open.onsuccess = () => resolve(open.result)
+    open.onerror = () => reject(open.error)
+  })
+  try {
+    return await new Promise<Blob | undefined>((resolve,reject) => {
+      const tx = db.transaction('covers',value === undefined ? 'readonly' : 'readwrite')
+      const table = tx.objectStore('covers')
+      const read = value === undefined ? table.get(key) : undefined
+      if (value) table.put(value,key)
+      if (value === null) table.delete(key)
+      tx.oncomplete = () => resolve(read?.result)
+      tx.onabort = () => reject(tx.error)
+    })
+  } finally { db.close() }
+}
+
+const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
+const albumKey = (s: string) => norm(s.replace(/\s+-\s+(single|ep)$/i,''))
+const request = { credentials:'omit', referrerPolicy:'no-referrer' } as const
+const target = 1200
+type Release = Song & { hash: string }
+
+function matches(song: Song, row: Song) {
+  if (typeof row.title !== 'string' || typeof row.artist !== 'string') return false
+  const candidate = normalizeSong(row)
+  if (norm(candidate.title) !== norm(song.title) || norm(candidate.artist) !== norm(song.artist)) return false
+  if (song.album) return typeof row.album === 'string' && albumKey(song.album) === albumKey(row.album)
+  return !song.duration || (Number.isFinite(row.duration) && Math.abs(song.duration - row.duration) <= 5)
+}
+
+async function apple(song: Song, term: string, country: string, signal: AbortSignal) {
+  const query = new URLSearchParams({term, media:'music', entity:'song', limit:'12', country})
+  const result = await fetch('https://itunes.apple.com/search?' + query, {...request,signal})
+  if (!result.ok) throw new Error('search')
+  const {results} = await result.json()
+  const covers: string[] = []
+  for (const row of results) {
+    if (typeof row?.artworkUrl100 !== 'string' || !URL.canParse(row.artworkUrl100)) continue
+    if (!matches(song,{title:row.trackName,artist:row.artistName,album:row.collectionName,duration:row.trackTimeMillis/1000})) continue
+    const url = new URL(row.artworkUrl100)
+    if (!/^https:\/\/is\d+-ssl\.mzstatic\.com$/.test(url.origin) || !url.pathname.startsWith('/image/thumb/')) continue
+    url.pathname = url.pathname.replace(/\/100x100bb\.jpg$/, '/1200x1200bb.jpg')
+    covers.push(url.href)
+  }
+  return covers
+}
+
+async function deezer(song: Song, term: string) {
+  const rows = await invoke<Release[]>('deezer_covers',{term})
+  return rows.filter(row => /^[a-f0-9]{32}$/i.test(row.hash) && matches(song,row))
+    .map(row => 'https://cdn-images.dzcdn.net/images/cover/' + row.hash + '/1200x1200-000000-100-0-0.jpg')
+}
+
+async function download(url: string, origin: Origin, signal: AbortSignal) {
+  const response = await fetch(url,{...request,signal})
+  if (!response.ok || Number(response.headers.get('content-length')) > limit || !response.headers.get('content-type')?.startsWith('image/')) throw new Error('image')
+  return decode(await response.blob(),origin)
+}
+
+export function useArtwork(media: Media | null, identity: string, fake: boolean, online: boolean) {
+  const [revision, refresh] = useState(0)
+  const [current, display] = useState<{id:string; art?:Art; message:string}>()
+  const key = media && !fake && media.title ? JSON.stringify([media.artist,media.title,media.album]) : ''
+  const id = fake ? '' : identity
+  const eligible = online && !!key && !!media?.artist
+  // Some browser sessions update duration continuously. Sample it only when comparing tracks.
+  useEffect(() => {
+    if (!key) return
+    const channel = new BroadcastChannel('vitra-art')
+    channel.onmessage = e => { if (e.data === key) refresh(n => n+1) }
+    return () => channel.close()
+  },[key])
+
+  useEffect(() => {
+    if (!media || !id) { display(undefined); return }
+    display(undefined)
+    const song = media
+    const ctl = new AbortController()
+    const urls = new Set<string>()
+    let stopped = false, retry = 0, lookup = 0
+    let win: Art | undefined, hd: Art | undefined, message = ''
+    const retain = (art: Art) => {
+      if (stopped) { URL.revokeObjectURL(art.url); return false }
+      urls.add(art.url)
+      return true
+    }
+    function choose() {
+      if (stopped) return
+      const useHD = hd && (!win || (hd.side > win.side && sameArt(win,hd)))
+      display({id,art:useHD ? hd : win,message:hd && win && !useHD && hd.side > win.side
+        ? 'В каталоге другая обложка. Оставили версию Windows.' : message})
+    }
+    async function find() {
+      const track = normalizeSong(song)
+      const term = (track.artist + ' ' + track.title).slice(0,240)
+      const enough = () => stopped || (win?.side ?? 0) >= target ||
+        (!!hd && hd.side >= target && (!win || sameArt(win,hd)))
+      if (enough() || !norm(track.artist) || !norm(track.title)) return
+      message = 'Ищем крупную обложку…'
+      choose()
+      const russian = /[а-яё]/i.test(term)
+      const visited = new Set<string>()
+      let mismatch = false, searched = false
+      // Give each source its own deadline so a stalled Apple request can't
+      // consume the fallback's time. Never reuse results after a track change.
+      for (const source of (russian ? ['ru','us','deezer'] : ['us','ru','deezer'])) {
+        if (enough()) break
+        const signal = AbortSignal.any([ctl.signal,AbortSignal.timeout(5500)])
+        const backup = source === 'deezer'
+        try {
+          const urls = backup ? await deezer(track,term) : await apple(track,term,source,signal)
+          searched = true
+          for (const url of [...new Set(urls)].slice(0,2)) {
+            if (enough() || signal.aborted) break
+            if (visited.has(url)) continue
+            visited.add(url)
+            const art = await download(url,backup ? 'Deezer' : 'iTunes',signal).catch(() => undefined)
+            if (!art) continue
+            if (win && !sameArt(win,art)) {
+              mismatch = true
+              URL.revokeObjectURL(art.url)
+              continue
+            }
+            if (art.side <= (win?.side ?? 0) || (hd && art.side <= hd.side && (!win || sameArt(win,hd)))) {
+              URL.revokeObjectURL(art.url)
+              continue
+            }
+            if (!retain(art)) return
+            hd = art
+            choose()
+          }
+        } catch { /* Try the next catalog on errors or timeouts. */ }
+      }
+      message = hd || enough() ? '' : mismatch ? 'В каталоге другая обложка. Оставили версию Windows.'
+        : searched ? 'Подходящей крупной обложки не нашлось.' : 'Не удалось подключиться к каталогам.'
+      choose()
+    }
+    async function read(attempt: number) {
+      try {
+        const bytes = await invoke<ArrayBuffer>('media_art',{source:song.source,title:song.title,artist:song.artist,album:song.album})
+        if (stopped) return
+        if (bytes.byteLength) {
+          const art = await decode(new Blob([bytes]),'Windows')
+          if (!retain(art)) return
+          if (!win || art.side > win.side || (art.side === win.side && !sameArt(art,win))) {
+            win = art
+            choose()
+          } else {
+            urls.delete(art.url)
+            URL.revokeObjectURL(art.url)
+          }
+        }
+      } catch { /* Metadata can precede the stream. Retry below. */ }
+      if (!stopped && attempt < 2 && (!win || win.side < 600)) {
+        retry = window.setTimeout(() => read(attempt+1),1500*(attempt+1))
+      }
+    }
+    async function start() {
+      if (key) {
+        try {
+          const file = await stored(key)
+          if (stopped) return
+          if (file) {
+            const art = await decode(file,'Свой файл')
+            if (retain(art)) display({id,art,message:''})
+            return
+          }
+        } catch { /* A missing or unreadable local file must not block playback. */ }
+      }
+      if (stopped) return
+      void read(0)
+      if (eligible) lookup = window.setTimeout(find,850)
+    }
+    void start()
+    return () => {
+      stopped = true
+      ctl.abort()
+      clearTimeout(retry)
+      clearTimeout(lookup)
+      urls.forEach(url => URL.revokeObjectURL(url))
+    }
+  },[id,key,revision,eligible])
+
+  async function save(file: File | null) {
+    if (!key) return
+    if (file) {
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > limit)
+        throw new Error('Выберите JPG, PNG или WebP до 12 МБ.')
+      const art = await decode(file,'Свой файл').catch(() => { throw new Error('Не удалось прочитать изображение.') })
+      URL.revokeObjectURL(art.url)
+    }
+    await stored(key,file).catch(() => { throw new Error('Не удалось сохранить обложку в профиле VITRA.') })
+    const channel = new BroadcastChannel('vitra-art')
+    channel.postMessage(key)
+    channel.close()
+  }
+  const active = current?.id === id ? current : undefined
+  return { art:active?.art, cover:active?.art?.url || '/sundown.png', message:active?.message, save, canSave:!!key }
+}

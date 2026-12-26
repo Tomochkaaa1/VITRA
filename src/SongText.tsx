@@ -1,0 +1,223 @@
+import { useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
+import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
+import { GlassButton } from './components/liquid-glass/glass-button'
+import { fetchLyrics, lineAt, parseLyrics, type Sheet } from './lyrics'
+import { sampleLyrics, type Playback } from './media'
+import { report } from './model'
+
+const read = (key: string) => {
+  try { return localStorage.getItem(key) || '' } catch { return '' }
+}
+function remember(key: string, value: string) {
+  try {
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+  } catch { report('Недостаточно места для сохранения текста') }
+}
+
+type Status = 'off' | 'loading' | 'none' | 'ready' | 'instrumental' | 'error'
+export type Choice = {text: string; source: 'LRCLIB' | 'lyrics.ovh'; title: string; artist: string}
+type Entry = Pick<Choice, 'text' | 'source'> & Partial<Pick<Choice, 'title' | 'artist'>> & {picked?: boolean}
+type State = {key: string; status: Status; msg?: string; local?: boolean} & Partial<Entry>
+
+function cachedEntry(raw: string): Entry | null {
+  if (!raw.startsWith('{')) return null
+  try {
+    const data = JSON.parse(raw)
+    if (typeof data.text !== 'string' || !data.text || !['lyrics.ovh','LRCLIB'].includes(data.source)) return null
+    return {text:data.text, source:data.source, picked:data.picked === true, title:data.title, artist:data.artist}
+  } catch { return null }
+}
+function cache(key: string, entry: Entry) {
+  // Keep the 30 latest online results. Imported files use separate keys.
+  try {
+    const recent: string[] = JSON.parse(read('lrclib-recent') || '[]')
+    const keys = [key, ...recent.filter(k => k !== key)]
+    for (const old of keys.slice(30)) localStorage.removeItem('lrclib:' + old)
+    localStorage.setItem('lrclib:' + key, JSON.stringify(entry))
+    localStorage.setItem('lrclib-recent', JSON.stringify(keys.slice(0,30)))
+  } catch { /* Can still show the chosen recording for this session. */ }
+}
+export function useLyrics(player: Playback, online: boolean, visible: boolean) {
+  const { media, fake } = player
+  const title = media?.title?.trim() || '', artist = media?.artist?.trim() || ''
+  const album = media?.album || '', duration = Math.round(media?.duration || 0)
+  const key = 'song:' + JSON.stringify([artist, title, album])
+  const [revision, retry] = useState(0)
+  const [state, set] = useState<State>({key:'', status:'off'})
+  const [choice, choose] = useState<(Choice & {key:string}) | null>(null)
+  const [offset, setOffset] = useState(0)
+  const current = useRef(key)
+  current.current = key
+  useEffect(() => { setOffset(Number(read('offset:' + key)) || 0) }, [key])
+  useEffect(() => { choose(previous => previous?.key === key ? previous : null) }, [key])
+  useEffect(() => {
+    if (fake) { set({key, text:sampleLyrics, status:'ready'}); return }
+    const local = title && read(key)
+    if (local) { set({key, text:local, status:'ready', local:true}); return }
+    if (choice?.key === key) { set({...choice, picked:true, status:'ready'}); return }
+    if (!title) { set({key, status:'none', msg:'Приложение не передало название песни'}); return }
+    const stored = read('lrclib:' + key)
+    const entry = cachedEntry(stored)
+    if (entry?.picked) { set({...entry, key, status:'ready'}); return }
+    if (!online || !visible) { set({key, status:'off'}); return }
+    if (entry) { set({...entry, key, status:'ready'}); return }
+    // Older versions only cached line sync. Try to upgrade once, keeping the
+    // old text usable when the provider is offline or has removed a record.
+    const legacy = stored && !stored.startsWith('{') ? stored : ''
+    const restore = () => set({key, text:legacy, source:'LRCLIB', status:'ready'})
+    set({key, status:'loading'})
+    let alive = true
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 11500)
+    const start = setTimeout(async () => {
+      try {
+        const { text, instrumental } = await fetchLyrics({title, artist, album, duration}, controller.signal)
+        if (!alive) return
+        if (text) {
+          if (text.length > 200000 || !parseLyrics(text).lines.length) throw Error()
+          set({key, status:'ready', text, source:'LRCLIB'})
+          cache(key, {text, source:'LRCLIB'})
+        } else if (legacy) restore()
+        else set({key, status:instrumental ? 'instrumental' : 'none'})
+      } catch (e) {
+        if (!alive) return
+        if (legacy) restore()
+        else set({key, status:'error', msg:e instanceof Error && e.message.includes('LRCLIB')
+          ? e.message : 'Не удалось подключиться к LRCLIB'})
+      } finally { clearTimeout(timeout) }
+    }, 420)
+    return () => { alive = false; clearTimeout(start); clearTimeout(timeout); controller.abort() }
+  }, [key, title, artist, album, duration, online, visible, revision, fake, choice])
+  const data = state.key === key ? state : {key, status:'loading' as const}
+  const sheet = useMemo(() => parseLyrics(data.text ?? ''), [data.text])
+  async function importFile(file?: File) {
+    if (!file) return
+    try {
+      if (file.size > 256000 || !/\.(lrc|txt)$/i.test(file.name)) throw Error()
+      const text = await file.text()
+      if (text.includes('\0') || !parseLyrics(text).lines.length) throw Error()
+      if (current.current !== key) { report('Песня сменилась. Выберите текст ещё раз.'); return }
+      remember(key, text)
+      retry(n => n+1)
+    } catch { report('Выберите непустой LRC или TXT в UTF-8 до 250 КБ') }
+  }
+  return { ...data, sheet, offset, importFile,
+    pick(item: Choice) {
+      if (current.current !== key || fake) return
+      if (title) cache(key, {...item, picked:true})
+      choose({...item, key})
+    },
+    changeOffset(value: number) {
+      const n = Math.round(Math.min(30, Math.max(-30, value))*10)/10
+      setOffset(n); remember('offset:' + key, String(n))
+    },
+    reload() { remember('lrclib:' + key, ''); choose(null); retry(n => n+1) },
+    remove() { remember(key, ''); retry(n => n+1) },
+  }
+}
+type Lyrics = ReturnType<typeof useLyrics>
+
+export function TextPrompt({ lyrics, enable, load, find }: {
+  lyrics: Lyrics; enable: () => void; load: () => void; find: () => void
+}) {
+  const {status, msg} = lyrics
+  const title = { off:'Текст песни', loading:'Ищем текст…', instrumental:'Без слов', none:'Текст не найден',
+    error:'Текст недоступен', ready:'Текст песни' }[status]
+  return <section className="text-prompt" aria-live="polite">
+    {status === 'loading' ? <LoaderCircle className="spin"/> : <Music2/>}
+    <h2>{title}</h2>
+    <p>{msg || (status === 'off' ? 'Для автопоиска VITRA отправит название песни и имя исполнителя в LRCLIB.'
+      : status === 'none' ? 'Попробуйте другое название или выберите запись вручную.'
+      : status === 'instrumental' ? 'В LRCLIB трек отмечен как инструментальный.' : '')}</p>
+    <div>
+      {status === 'off' && <GlassButton onClick={enable} size="lg">Включить поиск</GlassButton>}
+      {(status === 'error' || (status === 'none' && !msg)) &&
+        <GlassButton onClick={lyrics.reload} icon={<RotateCcw/>}>Повторить</GlassButton>}
+      <button className="import-link" onClick={find}><Search/>Найти вручную</button>
+      {status !== 'loading' && !(status === 'none' && msg) &&
+        <button className="import-link" onClick={load}><FileUp/>Открыть файл</button>}
+    </div>
+  </section>
+}
+
+const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump}: {
+  sheet: Sheet; active: number; word: number; browsing: boolean; canSeek: boolean; jump: (at: number) => void
+}) {
+  return <>{sheet.lines.map((l,i) => {
+    const current = i === active
+    const distance = Math.min(3, Math.abs(i-active))
+    const className = 'song-line ' + (current ? 'current' : 'd' + distance)
+    const content = l.text
+      ? current && l.words
+        ? l.words.map((w, j) => <span className={j > word ? 'waiting' : j === word ? 'sung singing' : 'sung'} key={j}>{w.text}</span>)
+        : l.text
+      : <span aria-label="Проигрыш" className="interlude">•••</span>
+    return canSeek && sheet.timed
+      ? <button className={className} key={i} onClick={() => jump(l.at)} aria-current={current || undefined}
+          tabIndex={browsing || current || (i === 0 && active === -1) ? 0 : -1}><span className="line-content">{content}</span></button>
+      : <div key={i} className={className} aria-current={current || undefined}><span className="line-content">{content}</span></div>
+  })}</>
+})
+
+export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Playback; full: boolean }) {
+  const { sheet, offset } = lyrics
+  const { media, now, act } = player
+  const viewport = useRef<HTMLDivElement>(null)
+  const lastView = useRef(full)
+  const [browsing, browse] = useState(false)
+  const timer = useRef(0)
+  const auto = sheet.timed && !!media?.duration
+  const active = auto ? lineAt(sheet.lines, now + offset) : -1
+  const words = sheet.lines[active]?.words
+  const word = words ? lineAt(words, now + offset) : -1
+  const action = useRef(act)
+  action.current = act
+  const jump = useMemo(() => (at: number) => {
+    browse(false)
+    void action.current('seek', at - offset)
+  }, [offset])
+  function manual() {
+    if (!auto) return
+    browse(true)
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => browse(false), 3500)
+  }
+  useLayoutEffect(() => {
+    const box = viewport.current!
+    const changedView = lastView.current !== full
+    lastView.current = full
+    if (!auto) { if (!changedView) box.scrollTop = 0; return }
+    if (browsing) return
+    const center = (smooth: boolean) => {
+      const current = box.children[Math.max(0,active)] as HTMLElement
+      if (!current) return
+      const top = current.offsetTop + current.offsetHeight / 2 - box.clientHeight * (full ? .5 : .46)
+      const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+        Math.abs(box.scrollTop - top) < box.clientHeight * 1.15
+      box.scrollTo({top, behavior: animate ? 'smooth' : 'instant'})
+    }
+    center(!changedView)
+    const observer = new ResizeObserver(() => {
+      if (box.dataset.size !== box.clientWidth + '/' + box.clientHeight) {
+        box.dataset.size = box.clientWidth + '/' + box.clientHeight
+        center(false)
+      }
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [active, auto, browsing, sheet, full])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return <section className="song-text" aria-label="Текст песни">
+    <div ref={viewport} className={'verse ' + (!auto ? 'plain' : browsing ? 'browsing' : 'tracking')}
+      tabIndex={0} onWheel={manual} onTouchMove={manual} onKeyDown={e => {
+        if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manual()
+      }}>
+      <Lines sheet={sheet} active={active} word={word} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}/>
+    </div>
+    {browsing && <button className="follow" onClick={() => browse(false)}>
+      <ArrowDownToLine size={17}/>К текущей строке</button>}
+    {!auto && <small>{!media ? 'Чтение без воспроизведения' :
+      sheet.timed ? 'Источник не передаёт позицию трека' : 'Текст без синхронизации'}</small>}
+  </section>
+}

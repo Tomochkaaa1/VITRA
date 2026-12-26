@@ -1,0 +1,595 @@
+// Run after npm run build. All requests are intercepted. No real media keys or network.
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import path from 'node:path'
+import fs from 'node:fs/promises'
+const origin = 'http://tauri.localhost'
+const png = await fs.readFile('public/vitra.svg','utf-8')
+const browser = await chromium.launch({channel:'chrome', args:['--disable-webgl']})
+const errors = [], requests=[], manualRequests=[]
+const artRequests = []
+const artSvg = (size,color) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="100%" height="100%" fill="${color}"/></svg>`
+let artColor='#893051'
+let deezerColor='#ffffff', appleUnavailable=false
+const record = {trackName:'На краю лета',artistName:'VITRA',albumName:'Вода',id:111,duration:96,hasWordSync:true,hasSyncedLyrics:true}
+const tracks = [record,{...record,id:112,albumName:'Летняя версия',duration:99,hasWordSync:false},
+  {...record,id:113,albumName:'Вечер',duration:114,hasWordSync:false,hasSyncedLyrics:false,hasPlainLyrics:true}]
+const yaml = [
+  "version: '1.0'",'lines:','- text: Тест первой строки','  start_ms: 0',
+  '- text: Синий свет','  start_ms: 25100','  end_ms: 29000','  words:',
+  "  - text: 'Синий '",'    start_ms: 25100','  - text: свет','    start_ms: 27500',
+  '- text: Следующая строка','  start_ms: 31000',
+].join('\n')
+const csp = JSON.parse(await fs.readFile('src-tauri/tauri.conf.json','utf8')).app.security.csp
+async function surface(hash, width, height, live = true) {
+  const page = await browser.newPage({viewport:{width,height}, reducedMotion:'reduce', hasTouch:true})
+  page.setDefaultTimeout(7500)
+  page.on('pageerror', err => errors.push(String(err)))
+  page.on('console',m=>{ if(m.type()==='error')errors.push(m.text().slice(0,160)) })
+  await page.route('**/*', async route => {
+    const target = new URL(route.request().url())
+    if (target.origin === origin) {
+      const file = target.pathname === '/' ? 'index.html' : target.pathname.slice(1)
+      return route.fulfill({ path:path.resolve('dist', file), headers:{'Content-Security-Policy':csp} })
+    }
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'}
+    if (target.origin === 'https://itunes.apple.com') {
+      artRequests.push(target)
+      if (appleUnavailable) return route.fulfill({headers,json:{results:[]}})
+      const release={artistName:'VITRA',trackName:'На краю лета',collectionName:'Вода',trackTimeMillis:108000,
+        artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/album/100x100bb.jpg'}
+      return route.fulfill({headers,json:{results:[
+        {...release,collectionName:'Не тот альбом',artworkUrl100:release.artworkUrl100.replace('album','wrong')}, release
+      ]}})
+    }
+    if (target.origin === 'https://is1-ssl.mzstatic.com') {
+      artRequests.push(target)
+      return route.fulfill({headers,contentType:'image/svg+xml',body:artSvg(1200,artColor)})
+    }
+    if (target.origin === 'https://cdn-images.dzcdn.net') {
+      artRequests.push(target)
+      return route.fulfill({headers,contentType:'image/svg+xml',body:artSvg(1200,deezerColor)})
+    }
+    if (target.origin === 'https://api.lyrics.ovh') {
+      manualRequests.push(target)
+      return route.fulfill({headers,json:{lyrics:'Простой текст песни\nСтрока без метки'}})
+    }
+    if (target.origin === 'https://lrclib.net') {
+      if (target.pathname==='/api/get/111') {
+        manualRequests.push(target)
+        return route.fulfill({headers,json:{...record,lyricsfile:yaml,syncedLyrics:'[00:25.10]Синий свет'}})
+      }
+      if (target.searchParams.has('q')) {
+        manualRequests.push(target)
+        const q=target.searchParams.get('q')
+        if (q==='Медленно') await new Promise(resolve=>setTimeout(resolve,1300))
+        return route.fulfill({headers,json:q==='Пусто' ? [] : tracks})
+      }
+      requests.push(target.searchParams)
+      return route.fulfill({ headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'},
+        json:[{trackName:'На краю лета',artistName:'VITRA',duration:96,
+          syncedLyrics:'[00:00.00]Первая строка\n[00:11.00]Вторая строка\n[00:24.50]Третья строка\n[00:32.00]Четвёртая строка\n[00:47.10]Пятая строка\n[01:12.40]Шестая строка'}] })
+    }
+    return route.abort()
+  })
+  if (live) await page.addInitScript(({hash,png})=>{
+    window.isTauri = true
+    window.calls=[]
+    window.volume={level:68, muted:false}
+    window.track = {source:'Spotify.exe',title:'На краю лета',artist:'VITRA',album:'Вода',duration:96,position:26,
+      playing:false,rate:1,shuffle:false,repeat:0,can:{toggle:true,seek:true,next:true,previous:true,repeat:true,shuffle:true}}
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
+    window.__TAURI_INTERNALS__={ metadata:{currentWindow:{label:hash},currentWebview:{label:hash}}, transformCallback:()=>1,
+      invoke: async (method,args) => {
+        if(method==='load')return args.defaults
+        if(method==='media_state')return structuredClone(window.track)
+        if(method==='media_volume'){
+          if(args.source!==window.track.source)throw Error('wrong source')
+          if(args.target){
+            window.calls.push({method,args})
+            window.volume=args.target
+          }
+          return window.volume
+        }
+        if(method==='media_art')return window.arts?.shift() || window.art || new ArrayBuffer(0)
+        if(method==='deezer_covers'){
+          window.calls.push({method,args})
+          const {artist,title,album,duration}=window.track
+          return [{artist,title,album:'Другой альбом',duration,hash:'c'.repeat(32)},
+            {artist,title,album,duration,hash:'a'.repeat(32)}]
+        }
+        if(method==='wallpaper')return new TextEncoder().encode(png).buffer
+        if(method==='media_action'){
+          if(args.action==='toggle')window.track.playing=!window.track.playing
+          if(args.action==='seek')window.track.position=args.at
+        }
+        window.calls.push({method,args})
+      }}
+  },{hash,png})
+  await page.goto(origin+'/#'+hash)
+  return page
+}
+const btn=(page,name)=>page.getByRole('button',{name,exact:true})
+const calls=(page,method)=>page.evaluate(method=>window.calls.filter(v=>v.method===method).map(v=>v.args),method)
+try {
+  const v=await surface('player',1280,720)
+  await btn(v,'Включить поиск').click()
+  await v.locator('.song-line.current').waitFor()
+  const volume=v.getByRole('slider',{name:'Громкость',exact:true})
+  assert.equal(await volume.inputValue(),'68')
+  await volume.press('ArrowLeft')
+  await v.waitForFunction(()=>window.volume.level===67)
+  await btn(v,'Выключить звук').click()
+  await v.waitForFunction(()=>window.volume.muted)
+  await btn(v,'Включить звук').click()
+  await v.waitForFunction(()=>!window.volume.muted && window.volume.level===67)
+  await volume.hover()
+  await v.mouse.wheel(0,-120)
+  await v.waitForFunction(()=>window.volume.level===69)
+  await btn(v,'Настройки плеера').click()
+  await btn(v,'Компактный').click()
+  await v.keyboard.press('Escape')
+  await v.waitForFunction(()=>window.calls.some(c=>c.method==='change' && c.args.changes.volumeStyle==='compact'))
+  await btn(v,'Регулятор громкости').click()
+  assert.equal(await volume.getAttribute('aria-orientation'),'vertical')
+  const col=await volume.boundingBox()
+  await v.mouse.click(col.x+col.width/2,col.y+col.height*.76)
+  await v.waitForFunction(()=>Math.abs(window.volume.level-24)<=1)
+  await volume.press('ArrowUp')
+  await v.waitForFunction(()=>window.volume.level>=25)
+  await v.keyboard.press('Escape')
+  assert.equal(await volume.count(),0)
+  await btn(v,'Фулл текст').click()
+  await btn(v,'Регулятор громкости').click()
+  assert.equal(await volume.getAttribute('aria-orientation'),'horizontal')
+  await volume.press('End')
+  await v.waitForFunction(()=>window.volume.level===100)
+  await v.keyboard.press('Escape')
+  assert.equal(await v.locator('.full-lyrics').count(),1)
+  assert.equal((await calls(v,'media_action')).length,0)
+  await btn(v,'Настройки плеера').click()
+  await btn(v,'Простой').click()
+  await v.keyboard.press('Escape')
+  await btn(v,'Регулятор громкости').click()
+  await v.locator('.volume-pop input').waitFor()
+  await v.locator('.source-name').click()
+  assert.equal(await volume.count(),0)
+  await v.keyboard.press('Escape')
+  await v.locator('.vol-simple input').waitFor()
+  await v.evaluate(()=>{window.volume=null;window.dispatchEvent(new Event('focus'))})
+  await v.waitForFunction(()=>document.querySelector('.vol-simple input').disabled)
+  await v.close()
+  requests.length=0
+  console.log('PASS volume styles, application targeting, mute, keyboard, wheel, vertical input, full lyrics, missing session')
+  const p = await surface('player',1440,900)
+  await btn(p,'Включить поиск').waitFor()
+  assert.equal(requests.length,0)
+  await btn(p,'Включить поиск').click()
+  await p.locator('.song-line.current').waitFor()
+  assert.equal(requests.at(-1).get('artist_name'),'VITRA')
+  assert.equal(requests.at(-1).get('track_name'),'На краю лета')
+  assert.equal(await p.locator('.song-line.current').textContent(),'Третья строка')
+  await p.evaluate(() => document.fonts.ready)
+  for (const selector of ['.record-label strong','.record-label span','.position span','.song-line.current','.source-name']) {
+    const font = await p.locator(selector).first().evaluate(el => {
+      const {fontFamily,fontWeight} = getComputedStyle(el)
+      return [fontFamily.split(',')[0],fontWeight,document.fonts.check('600 20px Rubik','Лето VITRA')]
+    })
+    assert.deepEqual(font,['Rubik','600',true])
+  }
+  await btn(p,'Текст песни').focus()
+  await p.keyboard.press('ArrowRight')
+  assert(await btn(p,'Настройки плеера').evaluate(el=>el===document.activeElement))
+  assert.equal((await calls(p,'media_action')).length,0)
+  await p.keyboard.press('Enter')
+  await p.locator('.text-menu').waitFor()
+  await p.keyboard.press('Escape')
+  assert(await btn(p,'Настройки плеера').evaluate(el=>el===document.activeElement))
+  await p.getByText('Четвёртая строка',{exact:true}).click()
+  await p.waitForFunction(()=>document.querySelector('.song-line.current')?.textContent==='Четвёртая строка')
+  assert.equal((await calls(p,'media_action')).at(-1).at,32)
+  await p.keyboard.press('ArrowRight')
+  assert.equal((await calls(p,'media_action')).at(-1).at,37)
+  const fullBar = await p.getByRole('slider',{name:'Позиция трека'}).boundingBox()
+  await p.mouse.click(fullBar.x+fullBar.width*.75,fullBar.y+fullBar.height/2)
+  const seek = (await calls(p,'media_action')).at(-1)
+  assert.equal(seek.action,'seek')
+  assert(Math.abs(seek.at-72)<2)
+  await btn(p,'Воспроизвести').click()
+  await btn(p,'Пауза').waitFor()
+  await btn(p,'Следующий трек').click()
+  assert.equal((await calls(p,'media_action')).at(-1).action,'next')
+  await btn(p,'Текст песни').tap()
+  assert.equal(await p.locator('.song-line').count(),0)
+  await btn(p,'Текст песни').click()
+  await p.locator('.song-line.current').waitFor()
+  await p.locator('.verse').hover()
+  await p.mouse.wheel(0,200)
+  await btn(p,'К текущей строке').click()
+  await btn(p,'Настройки плеера').click()
+  await btn(p,'Ускорить текст').click()
+  await p.getByText('Сдвиг +0.2 с').waitFor()
+  await p.keyboard.press('Escape')
+  const input=p.locator('input[type=file]')
+  await input.setInputFiles({name:'one.lrc',mimeType:'text/plain',buffer:Buffer.from('[00:31]Моя строка\n[00:56]Следующая')})
+  await p.getByText('Моя строка').waitFor()
+  await input.setInputFiles({name:'two.txt',mimeType:'text/plain',buffer:Buffer.from('Обычный текст')})
+  await p.getByText('Текст без синхронизации').waitFor()
+  await p.evaluate(()=>{window.track.can.seek=false;window.track.duration=0;window.dispatchEvent(new Event('focus'))})
+  await p.waitForFunction(()=>document.querySelector('.position input').disabled)
+  await input.setInputFiles({name:'three.lrc',mimeType:'text/plain',buffer:Buffer.from('[00:31]Моя строка')})
+  await p.getByText('Источник не передаёт позицию трека').waitFor()
+  await p.evaluate(()=>{window.track=null;window.dispatchEvent(new Event('focus'))})
+  await p.getByText('Что послушаем?').waitFor()
+  await btn(p,'Пример без звука').click()
+  await p.locator('.song-line.current').waitFor()
+  await btn(p,'Выйти из примера').click()
+  await p.getByText('Что послушаем?').waitFor()
+  await p.keyboard.press('Escape')
+  assert.equal((await calls(p,'plugin:window|close')).length,1)
+  await p.close()
+  console.log('PASS consent, timed lyrics, controls, import, idle, demo, Esc')
+  const m = await surface('player',1440,900)
+  await btn(m,'Найти вручную').click()
+  await m.getByRole('dialog').waitFor()
+  assert.equal(await m.getByLabel('Песня',{exact:true}).inputValue(),record.trackName)
+  assert.equal(await m.getByLabel('Исполнитель',{exact:true}).inputValue(),record.artistName)
+  await m.keyboard.press('Escape')
+  await m.getByRole('dialog').waitFor({state:'hidden'})
+  assert.equal((await calls(m,'plugin:window|close')).length,0)
+  assert.equal(manualRequests.length,0)
+  await btn(m,'Найти вручную').click()
+  await btn(m,'Найти').click()
+  await m.getByText('По словам',{exact:true}).waitFor()
+  assert.equal(manualRequests[0].searchParams.get('q'),'VITRA На краю лета')
+  assert.equal(await m.locator('.picker-results button').count(),3)
+  for (const [width,height] of [[1440,900],[800,520],[390,844]]) {
+    await m.setViewportSize({width,height})
+    const bounds=await m.locator('.lyrics-picker').boundingBox()
+    assert(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width+1 && bounds.y+bounds.height<=height+1)
+    assert(await m.locator('.picker-body').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    if(process.env.VITRA_PREVIEWS)await m.screenshot({path:'.tools/picker-'+width+'.png'})
+  }
+  await m.setViewportSize({width:1440,height:900})
+  await m.getByText('По словам',{exact:true}).click()
+  await m.locator('.song-line.current .singing').waitFor()
+  assert.equal(await m.locator('.singing').textContent(),'Синий ')
+  assert.equal(await m.locator('.waiting').textContent(),'свет')
+  await m.evaluate(()=>{window.track.position=28;window.dispatchEvent(new Event('focus'))})
+  await m.waitForFunction(()=>document.querySelector('.singing')?.textContent==='свет')
+  const count=manualRequests.length
+  await m.reload()
+  await m.locator('.singing').waitFor()
+  assert.equal(manualRequests.length,count)
+  await btn(m,'Настройки плеера').click()
+  await btn(m,'Найти текст').click()
+  assert(manualRequests.every(r=>r.hostname==='lrclib.net'))
+  await btn(m,'Текст с lyrics.ovh').click()
+  await m.getByText('Текст без синхронизации').waitFor()
+  assert.equal(decodeURIComponent(manualRequests.at(-1).pathname),'/v1/VITRA/На краю лета')
+  await btn(m,'Настройки плеера').click()
+  await btn(m,'Сбросить выбор').click()
+  await btn(m,'Включить поиск').waitFor()
+  await m.evaluate(()=>{window.track=null;window.dispatchEvent(new Event('focus'))})
+  await m.getByText('Что послушаем?').waitFor()
+  await btn(m,'Найти текст').click()
+  assert(await btn(m,'Найти').isDisabled())
+  assert(await btn(m,'Текст с lyrics.ovh').isDisabled())
+  await m.getByLabel('Песня',{exact:true}).fill('Пусто')
+  await m.keyboard.press('Enter')
+  await m.getByText(/ничего не нашлось/).waitFor()
+  await m.getByLabel('Песня',{exact:true}).fill('На краю лета')
+  await btn(m,'Найти').click()
+  await m.getByText('По словам',{exact:true}).click()
+  await m.getByText('Чтение без воспроизведения').waitFor()
+  assert.equal(await m.locator('.record-label strong').textContent(),record.trackName)
+  assert.equal(await m.locator('.verse .current').count(),0)
+  await m.keyboard.press('f')
+  await m.locator('.full-lyrics.no-session .verse.plain').waitFor()
+  await m.keyboard.press('Escape')
+  assert.equal((await calls(m,'plugin:window|close')).length,0)
+  await btn(m,'Найти текст').click()
+  await m.getByLabel('Исполнитель',{exact:true}).fill('')
+  await m.getByLabel('Песня',{exact:true}).fill('Медленно')
+  const sent=m.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='Медленно')
+  await btn(m,'Найти').click()
+  await sent
+  await m.evaluate(()=>{window.track={source:'YandexMusic.exe',artist:'Группа',title:'Новая песня',album:'Вода',
+    duration:123,position:30,playing:false,can:{}};window.dispatchEvent(new Event('focus'))})
+  await m.getByRole('dialog').waitFor({state:'hidden'})
+  await btn(m,'Включить поиск').waitFor()
+  await m.waitForTimeout(1400)
+  assert.equal(await m.locator('.record-label strong').textContent(),'Новая песня')
+  assert.equal(await m.locator('.song-line').count(),0)
+  assert.equal(manualRequests.filter(r=>r.hostname==='api.lyrics.ovh').length,1)
+  await m.close()
+  console.log('PASS manual choice, dialog sizes, word highlighting, cache, reset, lyrics.ovh opt-in, offline reading, track change')
+  const w = await surface('music',364,148)
+  await btn(w,'Воспроизвести').waitFor()
+  const bar = w.locator('.mini-progress')
+  const slider = bar.getByRole('slider',{name:'Позиция трека'})
+  const {x,y,width,height} = await bar.boundingBox()
+  const lineY = y + height/2
+  await w.mouse.move(x+width*.51,lineY)
+  assert.equal(await bar.locator('output').textContent(),'0:48')
+  await w.mouse.click(x+width*.25,lineY)
+  const seeks = async () => (await calls(w,'media_action')).filter(a=>a.action==='seek')
+  assert.equal((await seeks()).length,1)
+  assert(Math.abs((await seeks())[0].at-24)<1)
+  await w.mouse.move(x+width*.25,lineY)
+  await w.mouse.down()
+  await w.mouse.move(x+width*.75,lineY+22,{steps:10})
+  assert(Math.abs(Number(await slider.inputValue())-72)<1)
+  assert.equal((await seeks()).length,1)
+  await w.mouse.up()
+  assert.equal((await seeks()).length,2)
+  assert(Math.abs((await seeks())[1].at-72)<1)
+  await slider.press('ArrowLeft')
+  assert(Math.abs((await seeks())[2].at-67)<1)
+  assert.equal((await calls(w,'open_player')).length,0)
+  assert.equal((await calls(w,'drag')).length,0)
+  await w.evaluate(()=>{window.track.can.seek=false;window.dispatchEvent(new Event('focus'))})
+  await w.waitForFunction(()=>document.querySelector('.mini-progress input').disabled)
+  await w.mouse.click(x+width*.7,lineY)
+  assert.equal((await seeks()).length,3)
+  assert.equal((await calls(w,'open_player')).length,0)
+  await w.evaluate(()=>{window.track.can.seek=true;window.dispatchEvent(new Event('focus'))})
+  await w.waitForFunction(()=>!document.querySelector('.mini-progress input').disabled)
+  await w.mouse.click(72,73)
+  assert.equal((await calls(w,'open_player')).length,1)
+  await btn(w,'Воспроизвести').click()
+  assert.equal((await calls(w,'media_action')).at(-1).action,'toggle')
+  await w.mouse.move(60,40)
+  await w.mouse.down()
+  await w.mouse.move(102,80,{steps:4})
+  await w.mouse.up()
+  assert.equal((await calls(w,'open_player')).length,1)
+  assert((await calls(w,'drag')).length > 0)
+  for(const [width,height] of [[164,94],[300,300],[900,100],[364,158],[364,148]]) {
+    await w.setViewportSize({width,height})
+    const r=await w.locator('.transport').boundingBox()
+    assert(r.x>=0 && r.y>=0 && r.x+r.width<=width+1 && r.y+r.height<=height+1)
+    const b=await bar.boundingBox()
+    const hit=await slider.boundingBox()
+    assert(hit.y+hit.height<=r.y+1)
+    const count=(await seeks()).length
+    await w.mouse.click(b.x+b.width*.5,b.y+b.height/2)
+    assert.equal((await seeks()).length,count+1)
+    assert(Math.abs((await seeks()).at(-1).at-48)<1)
+  }
+  await w.close()
+  console.log('PASS desktop open, drag, compact controls, seek, time hint, disabled sources, sizes')
+  const a = await surface('player',1920,1080)
+  await a.locator('.record-label strong').filter({hasText:'На краю лета'}).waitFor()
+  await a.evaluate(async color=>{
+    async function png(size) {
+      const canvas=new OffscreenCanvas(size,size)
+      const ctx=canvas.getContext('2d')
+      ctx.fillStyle=color
+      ctx.fillRect(0,0,size,size)
+      return (await canvas.convertToBlob()).arrayBuffer()
+    }
+    window.art=await png(300)
+    window.arts=[window.art,await png(800)]
+    window.track.source='Test'
+    window.dispatchEvent(new Event('focus'))
+  },artColor)
+  await a.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===300)
+  assert((await a.locator('.sleeve').boundingBox()).width<=375)
+  const normalPanel=await a.locator('.playback-glass').boundingBox()
+  await a.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===800)
+  assert.equal(artRequests.length,0)
+  await a.evaluate(()=>{window.track.source='Test2';window.dispatchEvent(new Event('focus'))})
+  await a.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===300)
+  await a.locator('.position button').click()
+  assert.equal(await a.locator('.position button').textContent(),'1:36')
+  await a.locator('.position input').hover()
+  await a.locator('.position output').waitFor()
+  await btn(a,'Настройки плеера').click()
+  const hd = a.getByRole('switch',{name:'Крупные обложки из сети'})
+  assert.equal(await a.locator('.text-menu').getByRole('switch',{name:'Крупные обложки из сети'}).count(),1)
+  await hd.click()
+  await a.getByText('iTunes · 1200 × 1200').waitFor()
+  const hdPanel=await a.locator('.playback-glass').boundingBox()
+  assert.equal(normalPanel.width,hdPanel.width)
+  assert.equal(normalPanel.height,hdPanel.height)
+  assert.equal((await calls(a,'deezer_covers')).length,0)
+  assert.equal(artRequests[0].searchParams.get('term'),'VITRA На краю лета')
+  assert.equal(artRequests[1].pathname,'/image/thumb/album/1200x1200bb.jpg')
+  await hd.click()
+  await a.getByText('Windows · 300 × 300').waitFor()
+  artColor='#ffffff'
+  await hd.click()
+  await a.getByText(/другая обложка/).waitFor()
+  assert.equal(await a.locator('.sleeve img').evaluate(i=>i.naturalWidth),300)
+  assert.deepEqual(await calls(a,'deezer_covers'),[{term:'VITRA На краю лета'}])
+  assert.equal(artRequests.at(-1).pathname,'/images/cover/'+'a'.repeat(32)+'/1200x1200-000000-100-0-0.jpg')
+  await hd.click()
+  await a.getByText('Windows · 300 × 300').waitFor()
+  appleUnavailable=true
+  deezerColor='#893051'
+  await hd.click()
+  await a.getByText('Deezer · 1200 × 1200').waitFor()
+  assert.deepEqual(artRequests.slice(-3,-1).map(url=>url.searchParams.get('country')),['ru','us'])
+  assert.equal(await a.locator('.sleeve img').evaluate(i=>i.naturalWidth),1200)
+  assert.equal((await a.locator('.playback-glass').boundingBox()).width,normalPanel.width)
+  console.log('PASS fixed panel size, regional iTunes, Deezer fallback and rejection of wrong covers')
+  await hd.click()
+  await btn(a,'Обложка трека').click()
+  assert.equal(await hd.count(),0)
+  await a.getByLabel('Файл обложки').setInputFiles('public/sundown.png')
+  await a.getByText(/^Свой файл ·/).waitFor()
+  await a.reload()
+  await btn(a,'Настройки плеера').click()
+  await btn(a,'Обложка трека').click()
+  await a.getByText(/^Свой файл ·/).waitFor()
+  await btn(a,'Сбросить').click()
+  await a.getByText('Иллюстрация VITRA').waitFor()
+  await a.keyboard.press('Escape')
+  assert.equal((await calls(a,'plugin:window|close')).length,0)
+  await btn(a,'Настройки плеера').click()
+  const leave=btn(a,'Выйти из полноэкранного режима')
+  assert.equal(await a.locator('[role="toolbar"] .exit-fullscreen').count(),0)
+  await btn(a,'Стекло панели').click()
+  await a.getByRole('slider',{name:'Прозрачность'}).press('End')
+  await a.getByRole('slider',{name:'Размытие'}).press('Home')
+  await a.getByRole('slider',{name:'Интенсивность стекла'}).press('Home')
+  await a.waitForTimeout(140)
+  const savedGlass=(await calls(a,'change')).at(-1)
+  assert.equal(savedGlass.id,'music')
+  assert.deepEqual(savedGlass.changes,{playerGlass:{transparency:100,blur:0,intensity:0}})
+  await btn(a,'Сбросить оформление').click()
+  await a.waitForTimeout(140)
+  assert.deepEqual((await calls(a,'change')).at(-1).changes.playerGlass,{transparency:44,blur:24,intensity:78})
+  await a.keyboard.press('Escape')
+  await btn(a,'Стекло панели').waitFor()
+  const panelStyle=await a.locator('.record-data').getAttribute('style')
+  const islandStyle=await a.locator('.playback').getAttribute('style')
+  await btn(a,'Островок').click()
+  const surfaceSlider=label=>a.getByRole('slider',{name:label})
+  for(const key of ['Home','End']) {
+    for (const label of ['Матовость','Прозрачность','Блики']) await surfaceSlider(label).press(key)
+    await a.waitForTimeout(140)
+    const level=key==='Home'?0:100
+    assert.deepEqual((await calls(a,'change')).at(-1).changes,{playerIsland:{matte:level,transparency:level,rim:level}})
+    assert.equal(await a.locator('.record-data').getAttribute('style'),panelStyle)
+    assert.equal(await a.locator('.transport').evaluate(el=>getComputedStyle(el,'::before').opacity),String(level/100))
+  }
+  await btn(a,'Сбросить оформление').click()
+  await a.waitForTimeout(140)
+  assert.deepEqual((await calls(a,'change')).at(-1).changes,{playerIsland:{matte:78,transparency:58,rim:42}})
+  assert.equal(await a.locator('.playback').getAttribute('style'),islandStyle)
+  await a.keyboard.press('Escape')
+  await a.waitForFunction(()=>document.activeElement?.getAttribute('data-surface')==='island')
+  assert.equal((await calls(a,'media_action')).length,0)
+  console.log('PASS independent glass settings, keyboard, reset and back navigation')
+  for(const [width,height] of [[1920,1080],[1280,720],[800,520],[390,844],[320,568]]) {
+    await a.setViewportSize({width,height})
+    const toolbar=await a.locator('.lyrics-tools').boundingBox()
+    const exit=await leave.boundingBox()
+    const settings=await a.locator('.text-menu').boundingBox()
+    const source=await a.locator('.source-name').boundingBox()
+    assert(exit.x>=toolbar.x+toolbar.width+7 && exit.x+exit.width<=width)
+    assert(Math.abs(exit.y-toolbar.y)<2 && source.x+source.width<toolbar.x)
+    assert(settings.x>=0 && settings.x+settings.width<=width && settings.y+settings.height<height)
+    assert(await a.locator('.text-menu').evaluate(el=>el.clientWidth>=el.scrollWidth))
+  }
+  await leave.click()
+  assert.equal((await calls(a,'plugin:window|close')).length,1)
+  await a.close()
+  console.log('PASS artwork retries, resolution, opt-in, edition matching, visual mismatch, import, persistence, reset, seek hint')
+  const f = await surface('player',1280,720)
+  const expand = btn(f,'Фулл текст')
+  await btn(f,'Включить поиск').waitFor()
+  assert(await expand.isDisabled())
+  await btn(f,'Включить поиск').click()
+  await f.locator('.song-line.current').waitFor()
+  await f.evaluate(()=>document.fonts.ready)
+  const lyricsRequestsBeforeExpand = requests.length
+  await expand.click()
+  await f.locator('.full-lyrics').waitFor()
+  assert.equal(await expand.getAttribute('aria-pressed'),'true')
+  assert.equal(await f.locator('.sleeve').evaluate(el=>el.getAnimations().length),0)
+  assert.equal(await f.locator('.music-stage').evaluate(el=>getComputedStyle(el,'::before').opacity),'1')
+  for (const [width,height] of [[1920,1080],[800,520],[768,1024],[390,844],[320,568],[1280,720]]) {
+    await f.setViewportSize({width,height})
+    await f.waitForFunction(()=> {
+      const el = document.querySelector('.verse')
+      return el.dataset.size === el.clientWidth+'/'+el.clientHeight
+    })
+    const [cover,line,verse,panel,keys,slider] = await f.evaluate(() =>
+      ['.sleeve','.current .line-content','.verse','.playback-glass','.transport','.position']
+        .map(s=>document.querySelector(s).getBoundingClientRect().toJSON()))
+    assert(cover.right < 0 && Math.abs(line.x + line.width/2 - width/2)<2)
+    assert(Math.abs(line.y + line.height/2 - verse.y - verse.height/2)<2)
+    assert(verse.bottom <= panel.top && panel.bottom <= height && panel.top > height*.6)
+    assert(Math.abs(panel.x+panel.width/2 - width/2)<2 && panel.x>=0)
+    assert(keys.right <= slider.left || slider.bottom <= keys.top)
+    assert.equal(await f.locator('.song-line.current').textContent(),'Третья строка')
+  }
+  assert.equal(requests.length,lyricsRequestsBeforeExpand)
+  assert.equal((await calls(f,'media_action')).length,0)
+  await f.getByText('Четвёртая строка',{exact:true}).click()
+  assert.equal((await calls(f,'media_action')).at(-1).at,32)
+  await btn(f,'Настройки плеера').click()
+  await f.keyboard.press('f')
+  await f.keyboard.press('Escape')
+  assert.equal(await expand.getAttribute('aria-pressed'),'true')
+  await f.keyboard.press('Escape')
+  assert.equal(await expand.getAttribute('aria-pressed'),'false')
+  assert.equal((await calls(f,'plugin:window|close')).length,0)
+  await f.evaluate(()=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'а',code:'KeyF',bubbles:true})))
+  await f.locator('.full-lyrics').waitFor()
+  await expand.click()
+  assert.equal(await expand.getAttribute('aria-pressed'),'false')
+  await f.emulateMedia({reducedMotion:'no-preference'})
+  await f.keyboard.press('f')
+  await f.waitForFunction(()=>document.querySelector('.sleeve').getAnimations().some(a=>a.transitionProperty===undefined))
+  await f.waitForTimeout(140)
+  await f.keyboard.press('f')
+  await f.waitForFunction(()=>!document.querySelector('.sleeve').getAnimations().length)
+  assert((await f.locator('.sleeve').boundingBox()).x>0)
+  assert.equal(await f.locator('.song-line.current').textContent(),'Четвёртая строка')
+  await f.emulateMedia({reducedMotion:'reduce'})
+  const plain = Array.from({length:80},(_,i)=>'Текст без меток '+i).join('\n')
+  await f.locator('input[type=file]').setInputFiles({name:'plain.txt',mimeType:'text/plain',buffer:Buffer.from(plain)})
+  await f.locator('.verse.plain').waitFor()
+  const middleRow = () => f.locator('.verse').evaluate(el => Array.from(el.children)
+    .find(row=>row.offsetTop+row.offsetHeight>=el.scrollTop+el.clientHeight/2).textContent)
+  await f.locator('.verse').evaluate(el=>el.scrollTop=el.scrollHeight*.4)
+  const reading = await middleRow()
+  await f.keyboard.press('f')
+  await f.locator('.full-lyrics .verse.plain').waitFor()
+  assert.equal(await middleRow(),reading)
+  await btn(f,'Текст песни').click()
+  assert.equal(await middleRow(),reading)
+  await f.close()
+  console.log('PASS full lyrics, layout, motion reversal, seek, Esc and reading position')
+  const web = await surface('player',1366,768,false)
+  for(const [width,height] of [[1920,1080],[1366,768],[1280,720],[1024,600],[800,520],[390,844],[320,568]]) {
+    await web.setViewportSize({width,height})
+    await web.locator('.song-line.current').waitFor()
+    await web.waitForTimeout(140)
+    const r=await web.locator('.transport').boundingBox()
+    assert(r.x>=0 && r.y>=0 && r.x+r.width<=width+1 && r.y+r.height<=height+1)
+    const glass=await web.locator('.playback-glass').boundingBox()
+    assert(glass.x>=0 && glass.y>=0 && glass.x+glass.width<=width+1 && glass.y+glass.height<=height+1)
+    assert(glass.x<r.x && glass.y<r.y && glass.x+glass.width>r.x+r.width && glass.y+glass.height>r.y+r.height)
+    const keys=await web.locator('.transport button').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().toJSON()))
+    assert.equal(keys.length,5)
+    const lens=await web.locator('.transport').evaluate(el=>{
+      const style=getComputedStyle(el)
+      return [parseFloat(style.borderRadius),style.backgroundColor,getComputedStyle(el,'::before').pointerEvents]
+    })
+    assert(lens[0]>=r.height/2 && lens[1]!=='rgba(0, 0, 0, 0)' && lens[2]==='none')
+    keys.forEach((key,i)=>{
+      assert(Math.abs(key.width-key.height)<1 && key.height>=28)
+      assert(key.x>=r.x+5 && key.right<=r.x+r.width-5)
+      assert(key.y>=r.y+5 && key.bottom<=r.y+r.height-5)
+      if(i)assert(key.x-keys[i-1].right>=4)
+    })
+    const fills=await web.locator('.transport button').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor))
+    assert.equal(fills[2],'rgb(255, 255, 255)')
+    assert(fills.every((color,i)=>i===2 || color==='rgba(0, 0, 0, 0)'))
+    const active=await web.locator('.song-line.current').boundingBox()
+    assert(active.y > 0 && active.y+active.height < height)
+    if(width<=height) {
+      const verse = await web.locator('.verse').boundingBox()
+      assert(verse.y+verse.height<=glass.y)
+    }
+  }
+  await web.setViewportSize({width:1280,height:720})
+  await web.emulateMedia({reducedMotion:'no-preference'})
+  await btn(web,'Настройки плеера').click()
+  await btn(web,'Компактный').click()
+  await btn(web,'Островок').click()
+  await web.getByRole('slider',{name:'Матовость'}).press('ArrowLeft')
+  await web.waitForFunction(()=>JSON.parse(localStorage.getItem('vitra')).music.playerIsland.matte===77)
+  await web.reload()
+  await web.locator('.playback').waitFor()
+  await web.locator('.vol-compact').waitFor()
+  assert.equal(await web.locator('.playback').evaluate(el=>el.style.getPropertyValue('--island-matte')),'0.77')
+  await web.close()
+  console.log('PASS full-screen layout, reduced motion, no WebGL')
+  assert.deepEqual(errors,[])
+} finally { await browser.close() }

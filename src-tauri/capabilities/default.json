@@ -1,0 +1,16 @@
+{
+  "identifier": "default",
+  "description": "VITRA local windows",
+  "windows": [
+    "main",
+    "player",
+    "widget-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
+  ]
+}
