@@ -239,7 +239,7 @@ async function request(path: string, signal: AbortSignal) {
     if (Date.now() < nextRequest) await new Promise(done => setTimeout(done, nextRequest-Date.now()))
     signal.throwIfAborted()
     const response = await fetch('https://lrclib.net/api/' + path,{
-      ...options, signal, headers:{'Lrclib-Client':'VITRA v0.2.26 (http://tauri.localhost/)'},
+      ...options, signal, headers:{'Lrclib-Client':'VITRA v0.2.27 (http://tauri.localhost/)'},
     })
     if (response.status === 429 || response.status === 503) {
       const after = response.headers.get('Retry-After') || ''

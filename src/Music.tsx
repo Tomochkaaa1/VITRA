@@ -162,11 +162,14 @@ export function MusicWidget({inert, panel, background}: {inert: boolean; panel: 
   const player = useMedia(false, false, inert)
   const {media, cover, error} = player
   return <div className={'mini-player' + (!media ? ' resting' : '')}>
-    {panel && <div className="mini-backdrop" aria-hidden="true">
-      {background}
-      <img className="mini-mist" src={media ? cover : '/forest.svg'} alt="" draggable={false}/>
-      <div className="shine" />
-    </div>}
+    {panel && <>
+      <div className="mini-backdrop" aria-hidden="true">
+        {background}
+        <img className="mini-mist" src={media ? cover : '/forest.svg'} alt="" draggable={false}/>
+        <LiquidGlass as="i" surface="lens" className="mini-lens" aria-hidden="true"/>
+      </div>
+      <div className="mini-rim" aria-hidden="true"/>
+    </>}
     {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
     {media ? <>
       <img className="mini-cover" src={cover} alt="" draggable={false}/>

@@ -13,11 +13,27 @@
   display: grid; align-items:center; grid-template-columns: var(--side) minmax(0,1fr);
   gap: 5cqw; padding: 0 6cqw 0 5cqw; overflow:hidden; isolation:isolate;
 }
-/* Fade the entire material once, including the wallpaper and highlights.
-   The cover, labels, controls and pointer target remain independent. */
+/* Refract the album tint and wallpaper inside the fading layer. The glass
+   edge stays visible even when the centre is completely transparent. */
 .mini-backdrop {
   position:absolute; inset:0; z-index:-1; pointer-events:none; overflow:hidden;
   border-radius:inherit; background:#211b2c; opacity:var(--shade);
+}
+.mini-backdrop > .mini-lens {
+  position:absolute; inset:0; border-radius:inherit; opacity:var(--gloss);
+  --liquid-frost:1px; --liquid-strength:.56;
+  background:linear-gradient(150deg,#ffffff22,transparent 42% 70%,#ffffff0d);
+}
+.mini-rim {
+  position:absolute; inset:0; border-radius:inherit; pointer-events:none; opacity:var(--gloss);
+  box-shadow:inset 0 1px 3px #ffffff57, inset 0 2px 9px #ffffff24,
+    inset 0 -2px 6px #ffffff18, inset 0 0 0 1px #ffffff36;
+}
+.mini-rim::before {
+  content:""; position:absolute; inset:0; padding:1px; border-radius:inherit;
+  background:linear-gradient(146deg,#fff 2%,#ffffff40 34%,#ffffff1a 56%,#ffffffc9 96%);
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  mask-composite:exclude;
 }
 .mini-player.resting { color:#f2f3ea }
 .mini-player.resting .mini-backdrop { background:#0c0d0b }

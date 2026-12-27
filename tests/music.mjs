@@ -858,8 +858,8 @@ try {
   console.log('PASS manual choice, dialog sizes, highlighting, cache, idle polling, motion, access errors, track change')
   const w = await surface('music',364,148)
   await btn(w,'Воспроизвести').waitFor()
-  // Measure the composited alpha over an empty patch, including wallpaper,
-  // album tint and highlights. A transparent surface still owns the pointer.
+  // Measure the centre and the rim separately. The transparent panel must
+  // still own the pointer without fading the cover or the glass edge.
   for (const transparency of [0,50,100]) {
     await w.evaluate(transparency=>window.patch({id:'music',changes:{transparency,blur:22,glass:100}}),transparency)
     await w.waitForFunction(t=>Number(getComputedStyle(document.querySelector('.mini-backdrop')).opacity)===1-t/100,transparency)
@@ -869,14 +869,23 @@ try {
       const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')
       ctx.drawImage(bitmap,0,0)
       return {alpha:ctx.getImageData(300,14,1,1).data[3], cover:ctx.getImageData(65,70,1,1).data[3],
+        edge:ctx.getImageData(60,0,1,1).data[3],
         target:document.elementFromPoint(300,14).classList.contains('music-open')}
     },Array.from(bytes))
     assert(Math.abs(sample.alpha-(1-transparency/100)*255)<=1,JSON.stringify(sample))
     assert.equal(sample.cover,255)
+    assert(sample.edge>120,JSON.stringify(sample))
     assert.equal(sample.target,true)
   }
   assert.equal(await w.locator('.wall-sample,.lens').count(),0)
-  console.log('PASS desktop music alpha 0/50/100%, opaque artwork, pointer target over transparent panel')
+  await w.waitForFunction(()=>getComputedStyle(document.querySelector('.mini-lens')).backdropFilter.includes('url('))
+  await w.evaluate(()=>window.patch({id:'music',changes:{glass:0}}))
+  await w.waitForFunction(()=>getComputedStyle(document.querySelector('.mini-rim')).opacity==='0')
+  await w.evaluate(()=>window.patch({id:'music',changes:{panel:false,glass:100}}))
+  await w.locator('.mini-rim,.mini-backdrop').first().waitFor({state:'detached'})
+  await w.evaluate(()=>window.patch({id:'music',changes:{panel:true}}))
+  await w.locator('.mini-rim').waitFor()
+  console.log('PASS desktop music alpha 0/50/100%, glass rim, refraction, panel toggle, artwork and pointer target')
   const bar = w.locator('.mini-progress')
   const slider = bar.getByRole('slider',{name:'Позиция трека'})
   const {x,y,width,height} = await bar.boundingBox()
