@@ -219,16 +219,16 @@ export function WidgetView({
   const vars = {
     '--gloss': g,
     '--frost': p.blur + 'px',
-    '--shade': alpha,
+    '--shade': id === 'music' ? a : alpha,
     '--ink': p.color,
     '--face-font': p.font === 'Manrope' ? undefined : p.font,
     fontFamily: id === 'music' ? playerFont(p.font) : p.font === 'Manrope' ? 'Manrope Variable' : p.font,
   } as CSSProperties
   return (
     <div style={vars} className="widget">
-      {p.panel && p.face !== 'Prism' && (
+      {p.panel && id !== 'music' && p.face !== 'Prism' && (
         <>
-          {preview || (desktop && id === 'music') ? (
+          {preview ? (
             <GlassCard
               className="lens rounded-[inherit]"
               tint={alpha}
@@ -251,7 +251,7 @@ export function WidgetView({
       {id === 'clock' ? (
         <Clock p={p} background={background} />
       ) : id === 'music' ? (
-        <MusicWidget inert={!preview && !desktop} panel={p.panel} />
+        <MusicWidget inert={!preview && !desktop} panel={p.panel} background={background} />
       ) : id === 'notes' ? (
         desktop ? (
           <DesktopNote key={p.file} file={p.file} locked={locked} />
@@ -284,13 +284,13 @@ export function useWallpaper(enabled: boolean) {
       if (url) URL.revokeObjectURL(url)
     }
   }, [enabled])
-  return src
+  return enabled ? src : ''
 }
 export function Floating({ id, config, update }: { id: Id; config: Config; update: Update }) {
   const p = config[id]
   const prism = id === 'clock' && p.face === 'Prism'
   const blur = prism ? p.prismBlur : p.panel ? p.blur : 0
-  const wall = useWallpaper(blur > 0)
+  const wall = useWallpaper(blur > 0 && (id !== 'music' || p.transparency < 100))
   type Placement = Box & { monitor: string }
   type Gesture = {
     pointer: number
@@ -370,7 +370,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
           top: (-100 * rect.y) / rect.h + '%',
           backgroundImage: 'url(' + wall + ')',
           filter: 'blur(' + blur + 'px)',
-          opacity: Math.min(0.94, blur / 5),
+          opacity: Math.min(id === 'music' ? 0.6 : 0.94, blur / 5),
         }}
       />
     ) : null
@@ -399,13 +399,13 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
       onPointerUp={finish}
       onPointerCancel={finish}
     >
-      {!prism && sampledWall}
+      {!prism && id !== 'music' && sampledWall}
       <WidgetView
         p={prism ? { ...p, w: rect.w, h: rect.h } : p}
         id={id}
         desktop
         locked={config.locked}
-        background={prism ? sampledWall : null}
+        background={prism || id === 'music' ? sampledWall : null}
       />
       {!config.locked && !noteEditor && <div className="resize" title="Изменить размер" />}
     </div>

@@ -5,7 +5,7 @@
 .music-options p { max-width: 76ch; font-size: 13px; line-height: 1.6; margin: 5px 0; color: var(--soft) }
 .music-options .toggle > div { gap: 12px }
 .music-options > .toggle { margin-top:14px; max-width:440px }
-.floating-music { background: rgba(0,0,0,.005); cursor: pointer }
+.floating-music { cursor: pointer }
 .floating-music .resize { right: 3%; bottom: 6%; width: 17px; height: 17px }
 .mini-player {
   --side: min(76cqh,32cqw);
@@ -13,12 +13,18 @@
   display: grid; align-items:center; grid-template-columns: var(--side) minmax(0,1fr);
   gap: 5cqw; padding: 0 6cqw 0 5cqw; overflow:hidden; isolation:isolate;
 }
-.mini-player.with-art { background: rgba(16, 11, 24, calc(.63 * var(--shade))) }
-.mini-player.with-art.resting { background:rgb(12 13 11 / var(--shade)); color:#f2f3ea }
-.mini-player.resting .mini-mist { object-fit:fill; filter:none; opacity:var(--shade) }
+/* Fade the entire material once, including the wallpaper and highlights.
+   The cover, labels, controls and pointer target remain independent. */
+.mini-backdrop {
+  position:absolute; inset:0; z-index:-1; pointer-events:none; overflow:hidden;
+  border-radius:inherit; background:#211b2c; opacity:var(--shade);
+}
+.mini-player.resting { color:#f2f3ea }
+.mini-player.resting .mini-backdrop { background:#0c0d0b }
+.mini-player.resting .mini-mist { object-fit:fill; filter:none; opacity:.88 }
 .mini-mist {
   width: 120%; max-width:none; height: 120%; object-fit: cover; filter: blur(min(12cqw,28cqh)) saturate(1.35);
-  opacity: min(.63, calc(var(--shade) * .83)); position:absolute; inset:-10%; z-index:-1;
+  opacity:.56; position:absolute; inset:-10%;
 }
 .mini-cover { width:100%; aspect-ratio:1; object-fit:cover; border-radius: 14%; box-shadow:0 2cqh 7cqh #0b031845, 0 0 0 1px #fff2 }
 .mini-info { text-align:left; display:flex; flex-direction:column; justify-content:center; min-width:0; line-height:1.26 }

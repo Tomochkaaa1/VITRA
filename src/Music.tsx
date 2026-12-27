@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
@@ -158,11 +158,15 @@ function Position({player, compact = false, inert = false}: {player: Playback; c
   </div>
 }
 
-export function MusicWidget({inert, panel}: {inert: boolean; panel: boolean}) {
+export function MusicWidget({inert, panel, background}: {inert: boolean; panel: boolean; background?: ReactNode}) {
   const player = useMedia(false, false, inert)
   const {media, cover, error} = player
-  return <div className={'mini-player' + (panel ? ' with-art' : '') + (!media ? ' resting' : '')}>
-    {panel && <img className="mini-mist" src={media ? cover : '/forest.svg'} alt="" draggable={false}/>}
+  return <div className={'mini-player' + (!media ? ' resting' : '')}>
+    {panel && <div className="mini-backdrop" aria-hidden="true">
+      {background}
+      <img className="mini-mist" src={media ? cover : '/forest.svg'} alt="" draggable={false}/>
+      <div className="shine" />
+    </div>}
     {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
     {media ? <>
       <img className="mini-cover" src={cover} alt="" draggable={false}/>

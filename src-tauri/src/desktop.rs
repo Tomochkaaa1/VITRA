@@ -50,21 +50,36 @@ pub fn parent() -> Result<windows::Win32::Foundation::HWND> {
     Ok(windows::Win32::Foundation::HWND(hwnd))
 }
 
-// The widget is a child of Explorer. Stop mouse-down notifications at this
-// boundary, including clicks from the nested WebView2 windows. Tao rewrites
-// extended styles on show, so apply this after showing the widget.
-pub fn isolate_player(window: &WebviewWindow) -> Result<()> {
+// Place the top-level mini-player immediately above the desktop's root
+// window, below ordinary apps. Never change Explorer's styles or icon list.
+pub fn pin_player(window: &WebviewWindow) -> Result<()> {
     let player = window.clone();
     window
         .run_on_main_thread(move || unsafe {
             if let Ok(handle) = player.hwnd() {
                 let hwnd = handle.0 as HWND;
                 let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                SetWindowLongW(
-                    hwnd,
-                    GWL_EXSTYLE,
-                    ((style | WS_EX_NOPARENTNOTIFY) & !WS_EX_ACCEPTFILES) as i32,
-                );
+                let desired = (style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                    & !(WS_EX_ACCEPTFILES | WS_EX_APPWINDOW | WS_EX_TRANSPARENT);
+                if style != desired {
+                    SetWindowLongW(hwnd, GWL_EXSTYLE, desired as i32);
+                }
+                let shell = GetAncestor(host(), GA_ROOT);
+                if shell.is_null() {
+                    return;
+                }
+                let above = GetWindow(shell, GW_HWNDPREV);
+                if above != hwnd {
+                    SetWindowPos(
+                        hwnd,
+                        above,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
             }
         })
         .map_err(|e| e.to_string())
@@ -78,6 +93,15 @@ pub fn place(window: &WebviewWindow, config: &Value) -> Result<()> {
         crate::displays::selected(&screens, config).placement(config)
     };
     unsafe {
+        if window.label() == "widget-music" {
+            // Top-level coordinates are already physical virtual-screen pixels.
+            // Moving must not raise the widget over the application in front.
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS;
+            if SetWindowPos(hwnd, HWND_TOP, x, y, width, height, flags) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            return Ok(());
+        }
         let parent = GetParent(hwnd);
         if parent.is_null() {
             return Err(
@@ -88,13 +112,7 @@ pub fn place(window: &WebviewWindow, config: &Value) -> Result<()> {
         if ScreenToClient(parent, &mut pt) == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        // Copying the old client pixels of a transparent desktop child can
-        // carry the composited icons along with the player on older desktops.
-        let mut flags = SWP_NOACTIVATE;
-        if window.label() == "widget-music" {
-            flags |= SWP_NOCOPYBITS;
-        }
-        if SetWindowPos(hwnd, HWND_TOP, pt.x, pt.y, width, height, flags) == 0 {
+        if SetWindowPos(hwnd, HWND_TOP, pt.x, pt.y, width, height, SWP_NOACTIVATE) == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
     }

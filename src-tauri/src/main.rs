@@ -75,16 +75,23 @@ fn sync(app: &AppHandle, id: &str, cfg: &Value, move_window: bool) -> Result<()>
     } else if active {
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default());
         let builder = if id == "music" {
-            builder.drag_and_drop(false).disable_drag_drop_handler()
-        } else {
+            // A separate DWM surface keeps the icon list out of the webview's
+            // paint and input hierarchy, including at 100% panel transparency.
             builder
+                .focusable(false)
+                .minimizable(false)
+                .maximizable(false)
+                .drag_and_drop(false)
+                .disable_drag_drop_handler()
+                .background_color(tauri::window::Color(0, 0, 0, 0))
+        } else {
+            builder.parent_raw(desktop::parent()?)
         };
         let w = builder
             .initialization_script(format!("location.hash='{id}'"))
             .title(format!("VITRA {id}"))
             .visible(false)
             .focused(false)
-            .parent_raw(desktop::parent()?)
             .skip_taskbar(true)
             .decorations(false)
             .resizable(false)
@@ -102,7 +109,7 @@ fn sync(app: &AppHandle, id: &str, cfg: &Value, move_window: bool) -> Result<()>
         }
         w.show().map_err(err)?;
         if id == "music" {
-            desktop::isolate_player(&w)?;
+            desktop::pin_player(&w)?;
         }
     }
     Ok(())
@@ -231,6 +238,10 @@ async fn drag(
 fn watch_displays(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(2));
+        // Explorer can reorder the desktop when Win+D is used or it restarts.
+        if let Some(player) = app.get_webview_window("widget-music") {
+            let _ = desktop::pin_player(&player);
+        }
         let Ok(next) = displays::detect(&app) else {
             continue;
         };

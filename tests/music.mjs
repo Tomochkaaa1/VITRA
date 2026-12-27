@@ -858,6 +858,25 @@ try {
   console.log('PASS manual choice, dialog sizes, highlighting, cache, idle polling, motion, access errors, track change')
   const w = await surface('music',364,148)
   await btn(w,'Воспроизвести').waitFor()
+  // Measure the composited alpha over an empty patch, including wallpaper,
+  // album tint and highlights. A transparent surface still owns the pointer.
+  for (const transparency of [0,50,100]) {
+    await w.evaluate(transparency=>window.patch({id:'music',changes:{transparency,blur:22,glass:100}}),transparency)
+    await w.waitForFunction(t=>Number(getComputedStyle(document.querySelector('.mini-backdrop')).opacity)===1-t/100,transparency)
+    const bytes=await w.screenshot({omitBackground:true})
+    const sample=await w.evaluate(async data=>{
+      const bitmap=await createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/png'}))
+      const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')
+      ctx.drawImage(bitmap,0,0)
+      return {alpha:ctx.getImageData(300,14,1,1).data[3], cover:ctx.getImageData(65,70,1,1).data[3],
+        target:document.elementFromPoint(300,14).classList.contains('music-open')}
+    },Array.from(bytes))
+    assert(Math.abs(sample.alpha-(1-transparency/100)*255)<=1,JSON.stringify(sample))
+    assert.equal(sample.cover,255)
+    assert.equal(sample.target,true)
+  }
+  assert.equal(await w.locator('.wall-sample,.lens').count(),0)
+  console.log('PASS desktop music alpha 0/50/100%, opaque artwork, pointer target over transparent panel')
   const bar = w.locator('.mini-progress')
   const slider = bar.getByRole('slider',{name:'Позиция трека'})
   const {x,y,width,height} = await bar.boundingBox()
