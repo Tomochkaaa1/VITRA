@@ -23,9 +23,16 @@ export const LyricsSetup = memo(function LyricsSetup({ initial, finish }: {
   return <LiquidGlass as="dialog" surface="panel" ref={dialog} className="sync-setup" data-mode={mode}
     aria-labelledby="sync-title" aria-describedby="sync-hint"
     onCancel={e => { e.preventDefault(); finish(initial) }}>
-    <form onSubmit={e => { e.preventDefault(); finish(mode) }}>
-      <LiquidGlass as="button" surface="control" type="button" className="sync-close" aria-label="Закрыть без изменений"
-        onClick={() => finish(initial)}><X size={18}/></LiquidGlass>
+    <LyricsChoices mode={mode} select={select} submit={() => finish(mode)} cancel={() => finish(initial)}/>
+  </LiquidGlass>
+})
+
+export const LyricsChoices = memo(function LyricsChoices({mode, select, submit, cancel}: {
+  mode: LyricsPriority; select: (value: LyricsPriority) => void; submit: () => void; cancel?: () => void
+}) {
+  return <form onSubmit={e => { e.preventDefault(); submit() }}>
+      {cancel && <LiquidGlass as="button" surface="control" type="button" className="sync-close" aria-label="Закрыть без изменений"
+        onClick={cancel}><X size={18}/></LiquidGlass>}
       <div className="sync-preview" aria-hidden="true">
         <div className="sync-album">
           <div className="sync-disc"><i key={mode}/></div>
@@ -47,8 +54,7 @@ export const LyricsSetup = memo(function LyricsSetup({ initial, finish }: {
             <Check size={16} strokeWidth={2.3} aria-hidden="true"/>{modes[value]}
           </label>)}
         </div>
-        <LiquidGlass as="button" surface="control" className="sync-save" type="submit">Готово</LiquidGlass>
+        <LiquidGlass as="button" surface="control" className="sync-save" type="submit">{cancel ? 'Готово' : 'Продолжить'}</LiquidGlass>
       </div>
     </form>
-  </LiquidGlass>
 })

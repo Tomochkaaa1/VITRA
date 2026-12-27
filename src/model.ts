@@ -12,6 +12,7 @@ export type Face = (typeof styles)[number]
 export type Box = { x: number; y: number; w: number; h: number }
 export const defaultPlayerGlass = { transparency: 44, blur: 24, intensity: 78 }
 export const defaultPlayerIsland = { matte: 78, transparency: 58, rim: 42 }
+export type MusicStep = 'welcome' | 'service' | 'listen' | 'lyrics' | 'style' | 'ready' | 'done'
 export type Widget = Box & {
   monitor: string
   centerX: boolean
@@ -36,6 +37,7 @@ export type Widget = Box & {
   graph: boolean
   onlineLyrics?: boolean
   streamingService?: string | null
+  onboarding?: MusicStep
   lyricsPriority?: LyricsPriority | null
   onlineArt?: boolean
   playerGlass?: typeof defaultPlayerGlass
@@ -85,7 +87,7 @@ export const defaults = (id: Id): Widget => ({
     notes: { x: 530, y: 70, w: 300, h: 260 },
     music: { x: 26, y: 456, w: 364, h: 148, enabled: native, transparency: 40, blur: 22, glass: 78,
       onlineLyrics: false, lyricsPriority: null, streamingService: null, onlineArt: false, playerGlass: defaultPlayerGlass, playerIsland: defaultPlayerIsland,
-      volumeStyle: 'simple' as const },
+      volumeStyle: 'simple' as const, onboarding: 'welcome' as const },
   }[id],
 })
 export const initial: Omit<Config, 'displays'> = {

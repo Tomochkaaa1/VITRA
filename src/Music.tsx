@@ -19,6 +19,7 @@ import { useMedia, appName, openPlayer, type Action, type Playback } from './med
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
+import { MusicIntro } from './MusicIntro'
 import { useLyricsView } from './useLyricsView'
 import { Volume } from './Volume'
 
@@ -268,8 +269,44 @@ function Keyboard({player, close, menu, hide, full, toggle}: {
   return null
 }
 
+function PlaybackPanel({player, glass, island, mode, artist, album}: {
+  player: Playback; glass: Panel; island: typeof defaultPlayerIsland
+  mode: 'simple' | 'compact' | 'lyrics'; artist: string; album: string
+}) {
+  const {media, cover, fake} = player
+  if (!media) return null
+  return <div className="record-data"
+    style={{'--panel-shine':glass.intensity/100, '--panel-tint':1-glass.transparency/100,
+      '--panel-frost':glass.blur + 'px'} as CSSProperties}>
+    <div className="record-label">
+      <strong title={media.title}>{media.title}</strong>
+      <span title={album ? artist + ' · ' + album : artist}>{artist}{album && <span className="album-name"> · {album}</span>}</span>
+    </div>
+    <div className="playback" style={{'--island-matte':island.matte/100,
+      '--island-tint':1-island.transparency/100, '--island-rim':island.rim/100} as CSSProperties}>
+      <PanelSurface key={cover} glass={glass}/>
+      <Position key={player.identity} player={player}/>
+      <Transport player={player}/>
+      <Volume key={fake ? 'demo' : media.source} source={media.source} demo={fake} mode={mode}/>
+    </div>
+  </div>
+}
+
+// Keep the real Windows session subscribed while the optional silent preview runs.
+// Unmounting this preview also disposes its clock, volume state and controls.
+function SilentPanel({settings}: {settings: Widget}) {
+  const demo = useMedia(true, true)
+  return <PlaybackPanel player={demo} artist={demo.media?.artist ?? ''} album=""
+    mode={settings.volumeStyle === 'compact' ? 'compact' : 'simple'}
+    glass={{...defaultPlayerGlass,...settings.playerGlass}} island={{...defaultPlayerIsland,...settings.playerIsland}}/>
+}
+
 export function Player({ config, update, dismiss }: {config: Config; update: Update; dismiss: () => void}) {
   const [example, showExample] = useState(false)
+  const step = config.music.onboarding ?? 'welcome'
+  const intro = step !== 'done'
+  const [leaving, leave] = useState(false)
+  const [waitForPlay, wait] = useState(false)
   const [visible, show] = useState(true)
   const [menu, more] = useState<boolean | 'glass' | 'island'>(false)
   const [choosing, chooseService] = useState(false)
@@ -279,7 +316,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const volumeStyle = config.music.volumeStyle === 'compact' ? 'compact' : 'simple'
   const setGlass = (patch: Partial<Panel>) => update('music',{playerGlass:{...glass,...patch}})
   const setIsland = (patch: Partial<typeof defaultPlayerIsland>) => update('music',{playerIsland:{...island,...patch}})
-  const player = useMedia(true, example, false, !!config.music.onlineArt)
+  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style')
+  const player = waitForPlay && !session.media?.playing && !example ? {...session, media:null} : session
+  useEffect(() => { if (session.media?.playing && !session.fake) wait(false) },[session.media?.playing, session.fake])
   const {media, cover, error, fake, art} = player
   const [editingArt, editArt] = useState('')
   useEffect(() => editArt(''),[player.identity])
@@ -288,9 +327,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const backdrop = media ? cover : tone.cover
   const online = !!config.music.onlineLyrics
   const priority = config.music.lyricsPriority === 'lines' ? 'lines' : 'words'
-  const [setup, showSetup] = useState(!config.music.lyricsPriority)
-  const lyrics = useLyrics(player, online && !!config.music.lyricsPriority, visible, priority)
-  const {stage, full, toggle} = useLyricsView(visible && !!media)
+  const [setup, showSetup] = useState(false)
+  const lyrics = useLyrics(player, online && !intro, visible, priority)
+  const {stage, full, toggle} = useLyricsView(!intro && visible && !!media)
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
     if (!canFocus) return
@@ -314,6 +353,20 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     if (native) await getCurrentWindow().close().catch(report)
     else dismiss()
   }
+  function repeatIntro() {
+    closeMenu()
+    showExample(false)
+    wait(false)
+    update('music', {onboarding:'welcome'})
+    void afterSave()
+  }
+  function finishIntro() {
+    leave(true)
+    wait(!session.media?.playing)
+    showExample(false)
+    update('music', {onboarding:'done'})
+    void afterSave()
+  }
   useEffect(() => {
     if (!menu) return
     const outside = (e: globalThis.PointerEvent) => { if (!button.current?.contains(e.target as Node)) more(false) }
@@ -322,13 +375,22 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   }, [menu])
   const artist = media ? media.artist || lyrics.artist || appName(media.source) : ''
   const album = media?.album && media.album !== media.title && media.album !== artist ? media.album : ''
-  const layout = !media ? 'no-session' : visible ? 'split' : 'solo'
-  return <div ref={stage} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
-      (media && full ? ' full-lyrics' : '')}
+  const layout = intro ? 'intro-host' : !media ? 'no-session' : visible ? 'split' : 'solo'
+  return <div ref={stage} tabIndex={-1} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
+      (!intro && media && full ? ' full-lyrics' : '')}
     style={{'--art-color':tone.color, '--player-font':playerFont(config.music.font)} as CSSProperties}>
     <PlayerNotice/>
-    <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
-      full={full} toggle={toggleLyrics}/>
+    {(intro || leaving) && <MusicIntro step={step} music={config.music} update={update} player={session}
+      close={close} finish={finishIntro} exited={() => {
+        leave(false)
+        stage.current?.focus({preventScroll:true})
+      }}
+      preview={live => live
+        ? <PlaybackPanel player={session} glass={glass} island={island} mode={volumeStyle} artist={artist} album={album}/>
+        : <SilentPanel settings={config.music}/>}/>}
+    {!intro && <>
+    {!leaving && <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
+      full={full} toggle={toggleLyrics}/>}
     {choosing && <ServicePicker selected={service} close={() => chooseService(false)}
       choose={streamingService => {
         update('music', {streamingService})
@@ -361,7 +423,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       }}/>}
     </div>
     {/* Only the atmosphere should appear in the refracted backdrop. */}
-    <div className="player-tools" data-glass-skip="">
+    <div className="player-tools" data-glass-skip="" inert={leaving}>
       {media && <div className="source-name">
         <i className="equalizer" aria-hidden="true"><i/><i/><i/><i/><i/></i>
         <span>{appName(media.source)}</span>
@@ -444,6 +506,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               </>}
               <p>Пробел — пауза. Стрелки ← и → перематывают на 5 секунд. С Shift они переключают треки.</p>
             </>}
+            <button onClick={repeatIntro} aria-haspopup="dialog"><RotateCcw/>Повторить знакомство с VITRA</button>
             {native && <button onClick={() => { showExample(!example); show(true); more(false) }}>
               <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
           </section>}
@@ -452,7 +515,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
           aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" onClick={close}/>
       </div>
     </div>
-    {media ? <div className="player-body" data-glass-skip="">
+    {media ? <div className="player-body" data-glass-skip="" inert={leaving}>
       <div className="record">
         <div className="sleeve" aria-hidden={full}>
           <img src={cover} key={cover} draggable={false} alt={media.album ? 'Обложка «' + media.album + '»' : ''}/>
@@ -460,26 +523,13 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             <LiquidGlass as="button" surface="action" type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
               onClick={() => editArt(player.identity)}>Найти HD</LiquidGlass>}
         </div>
-        <div className="record-data"
-          style={{'--panel-shine':glass.intensity/100, '--panel-tint':1-glass.transparency/100,
-            '--panel-frost':glass.blur + 'px'} as CSSProperties}>
-          <div className="record-label">
-            <strong title={media.title}>{media.title}</strong>
-            <span title={album ? artist + ' · ' + album : artist}>{artist}{album && <span className="album-name"> · {album}</span>}</span>
-          </div>
-          <div className="playback" style={{'--island-matte':island.matte/100,
-            '--island-tint':1-island.transparency/100, '--island-rim':island.rim/100} as CSSProperties}>
-            <PanelSurface key={cover} glass={glass}/>
-            <Position key={player.identity} player={player}/>
-            <Transport player={player}/>
-            <Volume key={fake ? 'demo' : media.source} source={media.source} demo={fake}
-              mode={full ? 'lyrics' : volumeStyle}/>
-          </div>
-        </div>
+        <PlaybackPanel player={player} glass={glass} island={island} mode={full ? 'lyrics' : volumeStyle}
+          artist={artist} album={album}/>
       </div>
       {visible && (lyrics.status === 'ready'
           ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}
     </div> : !player.pending && <IdlePlayer error={error} service={service} select={() => chooseService(true)}/>}
+    </>}
   </div>
 }

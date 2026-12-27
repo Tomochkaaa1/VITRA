@@ -49,6 +49,7 @@ export function Toggle({
 export function Slider({
   label,
   value,
+  color = lavender,
   min = 0,
   max = 100,
   unit = '%',
@@ -56,6 +57,7 @@ export function Slider({
 }: {
   label: string
   value: number
+  color?: string
   min?: number
   max?: number
   unit?: string
@@ -73,7 +75,7 @@ export function Slider({
           value={value}
           min={min}
           max={max}
-          color={lavender}
+          color={color}
           size="sm"
           startIcon="none"
           endIcon="none"
@@ -108,7 +110,8 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
           title="Сбросить оформление"
           aria-label="Сбросить оформление"
           onClick={() => {
-            const { enabled, monitor, centerX, x, y, w, h, file, onlineLyrics, onlineArt, playerGlass, playerIsland, volumeStyle, ...appearance } = original
+            const { enabled, monitor, centerX, x, y, w, h, file, onlineLyrics, onlineArt, playerGlass, playerIsland, volumeStyle,
+              onboarding, streamingService, lyricsPriority, ...appearance } = original
             if (prism)
               edit({
                 prismBlur: original.prismBlur,

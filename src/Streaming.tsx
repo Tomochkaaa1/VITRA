@@ -4,10 +4,12 @@ import { Check, Music2, Play, X } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
 
 export const services = [
-  {id:'spotify', name:'Spotify'}, {id:'yandex', name:'Яндекс Музыка'},
-  {id:'vk', name:'VK Музыка'}, {id:'youtube', name:'YouTube Music'}, {id:'apple', name:'Apple Music'},
+  {id:'spotify', name:'Spotify', icon:'/services/spotify.png'}, {id:'yandex', name:'Яндекс Музыка', icon:'/services/yandex.svg'},
+  {id:'vk', name:'VK Музыка', icon:'/services/vk.jpg'}, {id:'youtube', name:'YouTube Music', icon:'/services/youtube.png'},
+  {id:'apple', name:'Apple Music', icon:'/services/apple.png'},
 ]
 type Service = typeof services[number]
+export const openService = (service: Service) => invoke<void>('open_streaming_service', {service:service.id})
 
 export function ServicePicker({selected, choose, close}: {
   selected?: Service; choose: (id: string) => void; close: () => void
@@ -42,7 +44,7 @@ export function IdlePlayer({error, service, select}: {error: boolean; service?: 
   function launch() {
     if (!service) return select()
     setFailed(undefined)
-    return invoke<void>('open_streaming_service', {service:service.id}).catch(() => setFailed(service.id))
+    return openService(service).catch(() => setFailed(service.id))
   }
   return <section className="idle-player" data-glass-skip="" aria-labelledby="idle-title">
     <span className="idle-note" aria-hidden="true"><Music2 strokeWidth={1.7}/></span>

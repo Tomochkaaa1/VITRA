@@ -1,0 +1,378 @@
+/* One stage, with a stable navigation layer above the changing content. */
+.music-stage.intro-host { background:#10130e }
+.music-stage[tabindex="-1"]:focus,.intro-page h1:focus { outline:none }
+.music-intro {
+  --sage:#cbd19b; --ivory:#f2f3ea; --quiet:#e1e3d3; --night:#171c12;
+  --spring:cubic-bezier(.22,.88,.22,1.08); --ease:cubic-bezier(.16,.76,.22,1);
+  --nav:clamp(64px,11vh,116px); --side:clamp(128px,min(36vh,46vw),440px);
+  position:absolute; inset:0; z-index:10; isolation:isolate;
+  display:grid; grid-template-rows:var(--nav) minmax(0,1fr);
+  color:var(--ivory); background:#10130e; font-weight:500;
+}
+.intro-sky {
+  position:absolute; inset:0; z-index:-1; pointer-events:none; overflow:hidden;
+  background:
+    radial-gradient(ellipse 42% 42% at 48% 32%,#8884518c,transparent),
+    radial-gradient(ellipse 77% 82% at 51% 12%,#484d35ae,transparent),
+    linear-gradient(160deg,#191d16db,#0c0d0b38 55%,#191d16b8),
+    url('/forest.svg') center / 100% 100%;
+}
+.intro-sky::before,.intro-sky::after { content:""; position:absolute; inset:0 }
+.intro-sky::before {
+  background:linear-gradient(123deg,transparent 11%,#f8eab508 28%,#fff5b811 34%,transparent 49%);
+  transform-origin:50% 0; animation:intro-light 1.65s var(--ease) both;
+}
+.intro-sky::after {
+  background:radial-gradient(ellipse 56% 65% at 50% 33%,transparent 33%,#080b0794 110%),
+    linear-gradient(transparent 35%,#0a0d0991 72%,#0b0e0a55);
+}
+.music-intro [data-liquid] { --liquid-edge:#f5f6df }
+.music-intro button { touch-action:manipulation }
+.music-intro button[data-liquid=action] {
+  border-radius:999px; display:inline-flex; align-items:center; justify-content:center;
+  gap:10px; min-height:48px; padding:11px 24px; font-size:1rem; line-height:1.25;
+  background-color:#f2f3ea10; color:var(--ivory); box-shadow:0 6px 16px -10px #080b0799;
+  transition:background-color .22s,transform .28s var(--spring),box-shadow .24s;
+}
+.music-intro button[data-liquid=action]:enabled:hover { background-color:#f2f3ea1e; transform:translateY(-2px) }
+.music-intro button.intro-primary[data-liquid] {
+  --liquid-strength:.94; color:var(--night); background-color:#cbd19bf5;
+  background-image:linear-gradient(164deg,#ffffed36,transparent 64%,#a1a97238);
+  box-shadow:0 5px 25px -10px #cbd19b52,0 6px 17px -10px #080b07;
+}
+.music-intro button.intro-primary[data-liquid]:enabled:hover { background-color:#dbe0b5; color:var(--night) }
+.music-intro button[data-liquid=action]:enabled:active { transform:scale(.965); transition-duration:.11s }
+.music-intro button[data-liquid=action] > svg { width:19px; height:19px; stroke-width:2.2 }
+.intro-nav {
+  grid-row:1; position:relative; z-index:3; display:grid;
+  grid-template-columns:1fr auto 1fr; align-items:center; padding-inline:var(--gutter);
+}
+.intro-nav > div:last-child { grid-column:3; justify-self:end; display:flex; gap:12px }
+.music-intro .intro-nav button[data-liquid] { padding:8px 17px; min-height:40px; font-size:.875rem; gap:5px; background-color:#161a1338 }
+.music-intro .intro-nav .intro-back { grid-column:1; justify-self:start; padding-left:11px }
+.music-intro .intro-nav .intro-close { padding:0; width:40px }
+.intro-progress {
+  --pitch:26px;
+  position:relative; grid-column:2; grid-row:1; display:flex; justify-content:space-between; align-items:center;
+  width:calc(44px + var(--pitch)*4); height:34px; padding:0 19px;
+  background:#10130e47; border-radius:24px;
+}
+.intro-progress span { height:6px; width:6px; border-radius:50%; background:#f2f3ea59; transition:background .22s }
+.intro-progress [data-past=true] { background:#e9efbad4 }
+.intro-progress > [data-liquid=lens] {
+  position:absolute; left:11px; top:12px; width:22px; height:10px; border-radius:8px;
+  transform:translateX(calc(var(--step)*var(--pitch))); transition:transform .47s var(--spring);
+  background:var(--sage); box-shadow:0 0 12px #ced79050;
+}
+.intro-scroll { display:flex; overflow:auto; overflow-x:hidden; overscroll-behavior:contain; min-width:0; padding:12px var(--gutter) var(--nav) }
+.intro-page {
+  display:flex; flex-direction:column; align-items:center; text-align:center;
+  width:100%; min-width:0; margin:auto; flex:none; position:relative;
+  animation:intro-show .46s var(--ease) backwards;
+}
+.intro-page[data-changing=true] { animation:intro-hide .2s ease-in both }
+.intro-page h1 {
+  font-size:clamp(2rem,min(4.5vw,7.3vh),5.5rem); font-weight:600; line-height:1.08;
+  letter-spacing:-.048em; text-wrap:balance; color:var(--ivory);
+}
+.intro-page > p {
+  margin-top:clamp(10px,1.7vh,23px); color:var(--quiet); font-weight:400;
+  font-size:clamp(1rem,min(1.8vw,2.85vh),1.85rem); line-height:1.42; text-wrap:balance;
+  letter-spacing:-.012em; max-width:42ch;
+}
+.intro-page > h1,.intro-page > p,.intro-actions,.intro-columns,.intro-sources {
+  animation:intro-rise .56s var(--ease) backwards; animation-delay:var(--delay,50ms);
+}
+.intro-page > p { animation-delay:calc(var(--delay,50ms) + 60ms) }
+.intro-actions,.intro-sources,.intro-columns { animation-delay:calc(var(--delay,50ms) + 120ms) }
+.intro-actions {
+  display:flex; flex-wrap:wrap; justify-content:center; gap:12px;
+  margin-top:clamp(24px,4.7vh,58px);
+}
+.music-intro .intro-actions button { min-height:clamp(50px,6.6vh,64px); padding-inline:clamp(24px,2.15vw,38px); font-size:clamp(1rem,1.3vw,1.24rem) }
+.intro-actions .intro-primary svg { transition:translate .28s var(--spring) }
+.intro-actions .intro-primary:hover svg:last-child { translate:3px 0 }
+.intro-status { position:absolute; top:calc(100% + 15px); color:var(--quiet); font-size:.94rem; font-weight:400; text-wrap:balance }
+.music-intro[data-page=welcome] { --delay:.36s }
+
+/* The floor shadow sits under both pieces. The jacket spine also casts a short
+   shadow on the vinyl. The groove bands and reflected studio lights never spin. */
+.intro-album {
+  width:calc(1.63 * var(--side)); height:var(--side); position:relative; isolation:isolate;
+  margin-bottom:clamp(32px,6.7vh,88px); pointer-events:none;
+}
+.intro-album::before {
+  content:""; position:absolute; inset:88% -12% -13%;
+  background:radial-gradient(ellipse,#060803ab,transparent 69%); filter:blur(calc(.03 * var(--side)));
+}
+.intro-disc,.intro-jacket { position:absolute; aspect-ratio:1 }
+.intro-disc {
+  right:0; top:1.5%; height:97%; border-radius:50%;
+  background:#080909; overflow:hidden;
+  box-shadow:inset 0 0 0 1px #eae8cf75,inset 0 0 0 3px #0e0e0c,1px 3px 1px #060706,0 10px 24px -8px #030503e6;
+}
+.intro-disc::before,.intro-disc::after,.intro-press {
+  position:absolute; content:""; inset:1.1%; border-radius:50%;
+}
+.intro-disc::before {
+  background:conic-gradient(from 13deg,
+    #0d0e0f,#1a1b1b 7%,#474a48 11%,#939487 13%,#51524f 14%,#181919 18%,#080909 23%,
+    #151616 28%,#0b0d0e 33%,#343535 42%,#9c9b8a 46%,#4a4941 48%,#171616 52%,#090a0b 59%,
+    #61615b 64%,#202120 68%,#0c0d0c 72%,#151616 80%,#737467 91%,#151515 98%,#0d0e0f);
+}
+.intro-disc::after {
+  background:
+    radial-gradient(circle closest-side,transparent 36%,#050606bd 36.5% 40%,#aaa8 40.3%,#0007 41%,transparent 41.5% 52%,
+       #0008 52.3% 53.1%,#fff3 53.4%,transparent 53.9% 67%,#0008 67.2% 68.2%,#fff3 68.5%,transparent 69% 81%,
+       #0007 81.4% 82.4%,#fff3 82.7%,transparent 83% 96%,#050505bf 97.4%,#fff3 98%,#030303 99%),
+    repeating-radial-gradient(circle,#fff1 0 .45px,#02030470 .85px 1.4px,transparent 1.7px 2.25px);
+  mask:radial-gradient(circle closest-side,transparent 35%,#000 36%);
+}
+.intro-press {
+  background:conic-gradient(from 38deg,transparent,#ddd6 7%,transparent 18% 55%,#fff2 59%,transparent 67%);
+  animation:intro-spin 16s linear infinite;
+}
+.intro-label {
+  position:absolute; inset:32%; border-radius:50%; color:#202518; font-weight:700;
+  container-type:inline-size; display:flex; flex-direction:column; align-items:center; justify-content:space-around;
+  background:radial-gradient(circle,#060705 0 4%,#faffd79c 5%,transparent 6% 33%,#46482944 34%,transparent 36%),
+    linear-gradient(146deg,#f3e7ad,#b9be81 62%,#8d9265);
+  box-shadow:inset 0 1px 2px #fff7,0 0 0 1px #000;
+}
+.intro-label b { font-size:12cqw; letter-spacing:.12em }
+.intro-label span { font-size:9cqw }
+.intro-jacket {
+  top:0; left:0; height:100%; border-radius:3%; overflow:hidden;
+  background:#303627 url('/groove.svg') center / cover;
+  box-shadow:1px 1px 1px #0b0d09,3px 0 1px #090a08ad,7px 4px 11px #050603b3,0 15px 25px -9px #060803ba;
+}
+.intro-jacket::after {
+  content:""; position:absolute; inset:0; border-radius:inherit;
+  background:linear-gradient(90deg,#03050150,transparent .8% 2.1%,#10150c6b 2.75%,#fffed82e 3.2%,transparent 4.3%),
+             linear-gradient(132deg,#ffffeb24,transparent 36% 72%,#0e120d22);
+  box-shadow:inset 1px 1px 1px #ffffde61,inset 0 -2px 2px #0a0b068c,inset -1px 0 1px #ffffde42;
+}
+.intro-cover { width:100%; height:100%; object-fit:cover; animation:intro-show .4s ease both }
+.music-intro[data-page=welcome] .intro-disc { animation:intro-unpack 1.18s .13s var(--spring) backwards }
+.music-intro[data-page=welcome] .intro-press { animation-delay:.8s }
+.music-intro[data-page=welcome] .intro-jacket { animation:intro-slide 1.18s .13s var(--spring) backwards }
+.music-intro[data-page=ready] .intro-disc { animation:intro-unpack .72s var(--ease) backwards }
+.intro-check {
+  position:absolute; display:grid; place-items:center; width:calc(.235 * var(--side)); aspect-ratio:1;
+  right:31%; bottom:-3%; background:#d5dda6ef; color:var(--night); border-radius:50%;
+  box-shadow:0 6px 18px #090a0877; animation:intro-pop .52s .24s var(--spring) both;
+}
+.intro-check svg { width:52%; height:52% }
+.music-intro[data-leaving=true] { pointer-events:none }
+.music-intro[data-leaving=true]:has(.intro-cover) { background:transparent }
+.music-intro[data-leaving=true] .intro-album::before { opacity:0; transition:opacity .2s }
+.music-intro[data-leaving=true] :is(.intro-check,.intro-disc,.intro-jacket::after) { opacity:0; transition:opacity .22s }
+.music-intro[data-leaving=true] .intro-scroll { overflow:visible }
+.music-intro[data-leaving=true] .intro-jacket:has(.intro-cover) { box-shadow:none }
+
+/* Selection uses the same service identifiers as the waiting screen. */
+.music-intro[data-page=service] { --side:clamp(90px,min(20vh,28vw),232px) }
+.music-intro[data-page=service] .intro-album { margin-bottom:clamp(24px,5vh,62px) }
+.intro-sources {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:clamp(10px,1.25vw,24px);
+  width:min(94%,1060px); margin-top:clamp(28px,6.5vh,78px);
+}
+.music-intro button.intro-source[data-liquid] {
+  --liquid-frost:9px; flex-direction:column; gap:clamp(14px,2.5vh,28px);
+  border-radius:clamp(22px,2.65vw,40px); padding:22px 4px;
+  min-height:clamp(124px,14vw,200px); font-size:clamp(.875rem,1.35vw,1.125rem);
+  background-color:#b8bc8314;
+}
+.intro-source img { width:clamp(54px,6vw,88px); aspect-ratio:1; border-radius:24%; transition:transform .34s var(--spring) }
+.intro-source:hover img { transform:scale(1.07) }
+.music-intro button.intro-source[data-liquid][aria-pressed=true] {
+  background-color:#b8bc8336; box-shadow:inset 0 0 0 1.5px #cbd19bcd,0 7px 36px -17px #e6ec93a1;
+}
+.music-intro .intro-source[data-liquid] > svg {
+  background:var(--sage); color:var(--night); position:absolute; top:10px; right:10px; border-radius:50%;
+  width:22px; height:22px; padding:3px; animation:intro-pop .26s var(--spring);
+}
+.music-intro[data-page=listen] { --side:clamp(112px,min(27vh,40vw),290px) }
+.music-intro[data-page=listen] .intro-jacket { background:linear-gradient(136deg,#3b4033,#151815 82%); display:grid; place-items:center }
+.intro-mark { width:54%; border-radius:25% }
+.music-intro .sync-setup { position:relative; inset:auto; margin:0; width:min(440px,100%); max-height:none; overflow:visible }
+.music-intro .sync-example { font-family:Rubik,"Segoe UI",sans-serif }
+.music-intro .sync-setup h2 { font-weight:600 }
+
+/* Keep the live panel separate from the settings. Only its bounding area is
+   reserved during a style change, so the surrounding content doesn't reflow. */
+.intro-columns {
+  width:min(100%,960px); display:grid; align-items:center; grid-template-columns:minmax(0,1.25fr) minmax(290px,1fr);
+  gap:clamp(40px,7vw,114px); margin-top:clamp(24px,4.8vh,64px);
+}
+.intro-sample { position:relative; isolation:isolate; min-width:0; --side:clamp(92px,17vh,192px) }
+.intro-halo { position:absolute; inset:-5% -8%; z-index:-1; mask:radial-gradient(ellipse closest-side,#000 25%,#0009 65%,transparent) }
+.intro-halo img { width:100%; height:100%; filter:blur(44px) saturate(.85); opacity:.85; object-fit:cover }
+.intro-halo::after { content:""; position:absolute; inset:0; background:linear-gradient(transparent 27%,#13160f9e 54%) }
+.intro-track { display:flex; flex-direction:column; align-items:center; color:white; font-family:var(--player-font) }
+.intro-track .intro-album { margin-bottom:clamp(28px,4.6vh,58px) }
+.intro-panel { width:100%; padding:0 7%; text-align:left; min-height:clamp(206px,28vh,268px) }
+.intro-panel .record-data { margin:0; --rim:clamp(13px,2.3vh,24px) }
+.intro-panel .record-label strong { font-size:clamp(18px,2.7vh,27px) }
+.intro-panel .record-label > span { font-size:clamp(14px,1.95vh,18px) }
+.intro-panel .position { margin-block:3px }
+.intro-panel .volume-control { animation:intro-rise .32s var(--ease) both }
+.intro-panel .vol-compact .volume-pop:has(input) { height:clamp(102px,17vh,184px) }
+.intro-panel .volume-slider { overflow:clip; overflow-clip-margin:12px }
+.intro-demo { margin-top:clamp(28px,4.1vh,50px); color:var(--quiet); font-size:.875rem; font-weight:400 }
+.intro-personal { display:grid; gap:14px; align-content:center; text-align:left; font-size:1.05rem }
+.intro-personal h2 { font:inherit }
+.intro-switch {
+  position:relative; border-radius:30px; background:#1518107a; padding:4px;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+}
+.intro-switch button { display:flex; justify-content:center; align-items:center; min-height:44px; gap:5px; border-radius:24px; font-size:.95rem }
+.intro-switch button:hover { background:#ffffff0b }
+.intro-switch [data-liquid=lens] {
+  position:absolute; z-index:-1; inset:4px 50% 4px 4px; background:#484d35dc; border-radius:24px;
+  transition:transform .36s var(--spring);
+}
+.intro-switch[data-compact=true] [data-liquid=lens] { transform:translateX(100%) }
+.intro-switch [aria-pressed=true] svg { color:var(--sage) }
+.intro-personal .slider { margin-block:clamp(12px,2.2vh,28px) }
+.intro-personal .slider output { color:var(--sage); font-family:inherit; font-size:1rem }
+.intro-personal .slider input[type=range] { height:28px; cursor:pointer; accent-color:var(--sage) }
+.intro-personal .slider label { white-space:normal; display:block; font-size:clamp(.94rem,1.3vw,1.05rem) }
+.intro-personal .slider label input { margin-top:6px }
+.intro-personal .slider > div > div:first-child { padding-right:50px }
+.intro-personal .intro-primary { width:100% }
+
+@keyframes intro-show { from { opacity:0 } }
+@keyframes intro-hide { to { opacity:0; transform:scale(.98) translateY(-5px) } }
+@keyframes intro-rise { from { opacity:0; transform:translateY(12px) } }
+@keyframes intro-light { from { opacity:0; transform:translateX(-8%) } }
+@keyframes intro-spin { to { transform:rotate(1turn) } }
+@keyframes intro-slide { from { transform:translateX(31.5%) } }
+@keyframes intro-unpack { from { transform:translateX(-31.5%) } }
+@keyframes intro-pop { from { transform:scale(.62); opacity:0 } }
+
+@media (max-width:825px) {
+  .intro-sources { width:100% }
+  .intro-columns { gap:28px }
+}
+@media (min-width:741px) and (max-height:760px) {
+  .music-intro[data-page=style] .intro-scroll { padding-bottom:4vh }
+  .intro-sample { --side:clamp(86px,15vh,114px) }
+}
+@media (max-width:740px) {
+  .music-intro { --nav:68px }
+  .music-intro[data-page=service] .intro-album { display:none }
+  .intro-sources { width:min(100%,400px); gap:10px; grid-template-columns:1fr }
+  .music-intro button.intro-source[data-liquid] {
+    flex-direction:row; min-height:60px; padding:9px 16px; justify-content:start; gap:14px; font-size:1rem; border-radius:22px;
+  }
+  .intro-source img { width:40px }
+  .music-intro .intro-source[data-liquid] > svg { position:static; margin-left:auto }
+  .intro-columns { grid-template-columns:minmax(0,1fr); max-width:380px; gap:20px; margin-top:22px }
+  .intro-track .intro-album { --side:80px; margin-bottom:28px }
+  .intro-panel { min-height:185px }
+  .intro-panel .record-data { --rim:13px }
+  .intro-halo { inset:0 }
+  .intro-personal { font-size:1rem; gap:9px }
+  .intro-demo { margin-top:22px }
+  .intro-personal .slider { margin-block:8px }
+  .intro-panel .vol-compact .volume-pop:has(input) { height:100px }
+}
+@media (max-width:580px) {
+  .music-intro { --nav:95px; --gutter:14px }
+  .intro-nav { grid-template-columns:1fr auto; grid-template-rows:58px 1fr }
+  .intro-nav > div:last-child { grid-column:2; grid-row:1; gap:8px }
+  .intro-nav .intro-progress { grid-row:2; grid-column:1/-1; justify-self:center }
+  .intro-scroll { padding-bottom:32px }
+  .intro-actions { width:min(310px,100%); gap:10px }
+  .intro-actions button { width:100% }
+  .music-intro .intro-nav button[data-liquid] { min-height:44px }
+  .music-intro .intro-nav .intro-close { width:44px }
+  .intro-status { position:relative; top:auto; margin-top:14px }
+  .intro-switch button { font-size:.87rem }
+  .intro-page h1 { font-size:clamp(1.75rem,7.9vw,2rem) }
+  .intro-progress { height:28px }
+  .intro-progress > [data-liquid=lens] { top:9px }
+}
+@media (max-height:700px) {
+  .music-intro { --nav:62px }
+  .intro-scroll { padding-bottom:26px }
+  .intro-sample { --side:88px }
+  .intro-columns { margin-top:22px }
+  .intro-track .intro-album { margin-bottom:25px }
+  .intro-panel .record-data { --rim:13px }
+  .intro-panel { min-height:185px }
+  .intro-demo { margin-top:22px }
+  .intro-panel .position { margin-block:0 }
+  .intro-page h1 { font-size:clamp(1.75rem,min(4.5vw,6.9vh),2.75rem) }
+  .intro-page > p { margin-top:8px }
+  .intro-page .intro-actions { margin-top:22px }
+  .intro-sources { margin-top:24px }
+}
+@media (max-height:640px) {
+  .music-intro .sync-setup form { padding-block:16px }
+  .music-intro .sync-album { margin-bottom:12px }
+  .music-intro .sync-preview { padding-block:0 14px }
+}
+@media (max-width:580px) and (max-height:700px) {
+  .music-intro { --nav:86px }
+  .intro-scroll { padding-bottom:16px }
+  .intro-sources { gap:7px; margin-top:16px }
+  .music-intro button.intro-source[data-liquid] { min-height:54px; padding-block:6px }
+  .intro-actions { gap:8px }
+  .intro-album { margin-bottom:24px }
+}
+@media (max-height:540px), (max-width:740px) and (max-height:790px) {
+  .intro-track .intro-album { display:none }
+  .intro-columns { margin-top:30px; gap:18px }
+  .intro-panel { min-height:0 }
+  .intro-panel .vol-compact .volume-pop:has(input) { top:-10px; right:calc(100% + 9px); bottom:auto; translate:none; height:121px }
+  .intro-personal { gap:6px }
+  .intro-personal .slider { margin-block:6px }
+}
+@media (max-width:580px) and (max-height:700px) {
+  .music-intro[data-page=style] .intro-scroll { padding-block:7px 10px }
+  .music-intro[data-page=style] .intro-page > p { font-size:.875rem; line-height:1.28; margin-top:5px }
+  .intro-personal { font-size:.94rem; gap:4px }
+  .intro-personal .slider { margin-block:3px }
+  .intro-personal .slider label input { margin-top:1px }
+  .intro-columns { margin-top:22px; gap:10px }
+  .intro-panel .position { display:none }
+  .intro-panel .transport { margin-top:8px }
+  .intro-panel .record-label strong { font-size:16px }
+  .intro-panel .record-label > span { font-size:13px }
+  .intro-demo { margin-top:18px; font-size:.78rem }
+  .intro-switch button { min-height:38px }
+  .intro-personal .intro-primary { min-height:44px }
+}
+@media (max-height:540px) and (min-width:581px) {
+  .music-intro { --nav:52px; --side:clamp(86px,30vh,156px) }
+  .intro-scroll { padding-block:8px 17px }
+  .intro-page > h1 { font-size:clamp(1.62rem,6.6vh,2.1rem) }
+  .intro-page .intro-actions { margin-top:16px }
+  .intro-actions button[data-liquid] { min-height:44px; padding:9px 17px }
+  .intro-album { margin-bottom:20px }
+  .music-intro[data-page=service] .intro-album { display:none }
+  .intro-columns { grid-template-columns:minmax(0,1fr) minmax(260px,1fr); max-width:860px; gap:32px }
+  .intro-sources { width:100%; grid-template-columns:repeat(5,minmax(0,1fr)) }
+  .music-intro button.intro-source[data-liquid] { flex-direction:column; padding:12px 4px; font-size:.85rem; text-wrap:balance; min-height:108px; justify-content:center }
+  .music-intro .intro-source[data-liquid] > svg { position:absolute; right:6px; top:6px }
+}
+@media (max-height:440px) {
+  .music-intro[data-page=lyrics] .intro-scroll { padding-block:4px 8px }
+  .music-intro .sync-setup form { padding-block:10px }
+  .music-intro .sync-preview { padding-bottom:7px }
+  .music-intro .sync-setup p { margin-block:4px 9px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .music-intro *, .music-intro ::before, .music-intro ::after { animation:none!important; transition:none!important }
+  .music-intro button[data-liquid]:enabled:is(:hover,:active), .intro-source:hover img { transform:none }
+  .intro-actions .intro-primary:hover svg:last-child { translate:none }
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  .intro-sky,.intro-halo { display:none }
+  .music-intro [data-liquid]:not(.intro-primary,.sync-save) { background:#303627; border:1px solid currentColor }
+  .music-intro [data-liquid=lens],.music-intro button.intro-primary[data-liquid] { background:var(--sage); color:var(--night) }
+  .music-intro .intro-switch button[aria-pressed=true] { background:#484d35 }
+  .intro-progress span { background:currentColor }
+}

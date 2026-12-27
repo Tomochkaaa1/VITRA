@@ -21,7 +21,7 @@ const yaml = [
   '- text: Следующая строка','  start_ms: 31000',
 ].join('\n')
 const csp = JSON.parse(await fs.readFile('src-tauri/tauri.conf.json','utf8')).app.security.csp
-async function surface(hash, width, height, live = true, priority = 'lines', idle = false) {
+async function surface(hash, width, height, live = true, priority = 'lines', idle = false, firstRun = false) {
   const page = await browser.newPage({viewport:{width,height}, reducedMotion:'reduce', hasTouch:true})
   page.setDefaultTimeout(7500)
   page.on('pageerror', err => errors.push(String(err)))
@@ -73,7 +73,7 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
     }
     return route.abort()
   })
-  if (live) await page.addInitScript(({hash,png,priority,idle})=>{
+  if (live) await page.addInitScript(({hash,png,priority,idle,firstRun})=>{
     window.isTauri = true
     window.calls=[]
     window.volume={level:68, muted:false}
@@ -89,8 +89,12 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
         if(method==='load'){
           args.defaults.music.lyricsPriority=localStorage.getItem('mockPriority') || priority
           args.defaults.music.streamingService=localStorage.getItem('mockService')
+          if (!firstRun) args.defaults.music.onboarding='done'
+          else Object.assign(args.defaults.music,JSON.parse(localStorage.getItem('mockMusic') || '{}'))
           return args.defaults
         }
+        if(firstRun && method==='change' && args.id==='music')localStorage.setItem('mockMusic',
+          JSON.stringify({...JSON.parse(localStorage.getItem('mockMusic') || '{}'),...args.changes}))
         if(method==='change' && args.changes.lyricsPriority)localStorage.setItem('mockPriority',args.changes.lyricsPriority)
         if(method==='change' && args.changes.streamingService)localStorage.setItem('mockService',args.changes.streamingService)
         if(method==='open_streaming_service' && window.launchError)throw Error('Service unavailable')
@@ -124,7 +128,7 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
         }
         window.calls.push({method,args})
       }}
-  },{hash,png,priority,idle})
+  },{hash,png,priority,idle,firstRun})
   await page.goto(origin+'/#'+hash)
   return page
 }
@@ -214,7 +218,157 @@ async function checkIdle(page) {
     assert.equal(await btn(page,name).count(),0)
   assert.doesNotMatch(await page.locator('.music-stage').innerText(),/Текст не найден|Текст недоступен|Ищем текст|Без слов|не передало название/)
 }
+async function checkIntro() {
+  const p=await surface('player',1366,768,true,null,true,true)
+  const click=name=>btn(p,name).click()
+  const saved=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('mockMusic')||'{}'))
+  const intro=p.locator('.music-intro')
+  const check=async (page,index)=>{
+    await p.locator('.music-intro[data-page="'+page+'"]').waitFor()
+    assert.equal(await p.getByRole('progressbar').getAttribute('aria-valuenow'),String(index))
+    assert.equal(await btn(p,'Назад').count(),index===1?0:1)
+    assert.equal(await p.locator('.player-tools,.player-body,.idle-player,dialog').count(),0)
+    assert.equal(await p.locator('.music-intro select,.music-intro [role=switch]').count(),0)
+    if(index!==1)assert.equal((await saved()).onboarding,page)
+    for (const [width,height] of [[320,568],[390,844],[640,400],[800,520],[1024,600],[1280,720],[1920,1080],[1366,768]]) {
+      await p.setViewportSize({width,height})
+      await p.evaluate(()=>document.fonts.ready)
+      const bounds=await p.locator('.intro-scroll').evaluate(el=>[el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight])
+      assert.deepEqual(bounds,[0,0],page+' at '+width+'×'+height+' overflow '+bounds)
+    }
+  }
+  await check('welcome',1)
+  assert.equal(await intro.evaluate(el=>el.getAnimations({subtree:true}).length),0)
+  await p.keyboard.press('Enter')
+  await check('service',2)
+  assert.equal(await p.locator('.intro-source img').evaluateAll(nodes=>nodes.filter(i=>i.complete && i.naturalWidth).length),5)
+  await click('Назад')
+  await check('welcome',1)
+  await btn(p,'Настроить плеер').tap()
+  const services={spotify:'Spotify',yandex:'Яндекс Музыка',apple:'Apple Music',vk:'VK Музыка',youtube:'YouTube Music'}
+  for(const [id,name] of Object.entries(services)){
+    const launches=(await calls(p,'open_streaming_service')).length
+    await click(name)
+    await btn(p,'Открыть '+name).waitFor()
+    assert.equal((await saved()).streamingService,id)
+    assert.equal((await calls(p,'open_streaming_service')).length,launches)
+    if(id==='spotify'){
+      await check('listen',2)
+      await p.keyboard.press('Escape')
+      assert.equal((await calls(p,'plugin:window|close')).length,1)
+      await p.reload()
+      await check('listen',2)
+      await p.evaluate(()=>{window.launchError=true})
+      await click('Открыть '+name)
+      await p.getByText(/Не удалось открыть сервис/).waitFor()
+      await p.evaluate(()=>{window.launchError=false})
+    }
+    await click('Открыть '+name)
+    await p.getByText(/Ждём начала/).waitFor()
+    assert.deepEqual((await calls(p,'open_streaming_service')).at(-1),{service:id})
+    await click('Назад')
+    assert.equal(await btn(p,name).getAttribute('aria-pressed'),'true')
+  }
+  await click('Яндекс Музыка')
+  await click('Продолжить без музыки')
+  await check('lyrics',3)
+  await p.keyboard.press('ArrowRight')
+  assert.equal((await saved()).lyricsPriority,'lines')
+  await p.reload()
+  assert(await p.getByRole('radio',{name:'По строкам'}).isChecked())
+  await p.keyboard.press('Alt+ArrowLeft')
+  await click('Продолжить без музыки')
+  await p.keyboard.press('Enter')
+  await p.locator('.intro-panel .vol-simple').waitFor()
+  await check('style',4)
+  await p.locator('.intro-panel .vol-simple input').press('ArrowDown')
+  await click('Пауза')
+  await click('Компактный')
+  await click('Регулятор громкости')
+  await p.locator('.vol-compact input').press('ArrowDown')
+  await p.keyboard.press('Escape')
+  assert.equal((await calls(p,'plugin:window|close')).length,0)
+  assert.equal((await calls(p,'media_action')).length,0)
+  assert.equal((await calls(p,'media_volume')).length,0)
+  const slider=p.getByRole('slider',{name:'Прозрачность стекла'})
+  await slider.press('End')
+  assert.equal(await p.locator('.record-data').evaluate(e=>e.style.getPropertyValue('--panel-tint')),'0')
+  await slider.press('ArrowLeft')
+  await click('Продолжить')
+  await check('ready',5)
+  assert.deepEqual((await saved()).playerGlass,{transparency:99,blur:24,intensity:78})
+  assert.equal((await saved()).volumeStyle,'compact')
+  await click('Назад')
+  await p.reload()
+  await p.locator('.intro-panel .vol-compact').waitFor()
+  assert.equal(await slider.inputValue(),'99')
+  await click('Назад')
+  assert(await p.getByRole('radio',{name:'По строкам'}).isChecked())
+  await click('Продолжить')
+  await click('Продолжить')
+  await p.reload()
+  await click('Начать слушать')
+  await checkIdle(p)
+  assert.equal((await saved()).onboarding,'done')
+  await p.reload()
+  await checkIdle(p)
+  assert.equal(await intro.count(),0)
+  const before=await saved()
+  await click('Настройки плеера')
+  await click('Повторить знакомство с VITRA')
+  await click('Настроить плеер')
+  assert.equal(await btn(p,'Яндекс Музыка').getAttribute('aria-pressed'),'true')
+  await setTrack(p,{playing:false})
+  await click('Яндекс Музыка')
+  await btn(p,'Открыть Яндекс Музыка').waitFor()
+  await p.evaluate(()=>{window.track.playing=true}) // poll without focus or another click
+  await p.locator('[data-page=lyrics]').waitFor()
+  assert(await p.getByRole('radio',{name:'По строкам'}).isChecked())
+  await click('Назад')
+  await click('Яндекс Музыка')
+  await p.locator('[data-page=lyrics]').waitFor()
+  await click('Продолжить')
+  await p.locator('.vol-compact').waitFor()
+  assert.equal(await p.locator('.intro-demo').count(),0)
+  assert.equal(await slider.inputValue(),'99')
+  await p.evaluate(async ()=>{
+    const canvas=new OffscreenCanvas(240,240)
+    canvas.getContext('2d').fillRect(0,0,240,240)
+    window.art=await (await canvas.convertToBlob()).arrayBuffer()
+    window.track.title='Другой трек'
+    window.dispatchEvent(new Event('focus'))
+  })
+  await p.waitForFunction(()=>document.querySelector('.intro-cover')?.naturalWidth===240)
+  const art=await p.locator('.intro-cover').getAttribute('src')
+  await p.emulateMedia({reducedMotion:'no-preference'})
+  await click('Продолжить')
+  await btn(p,'Начать слушать').waitFor()
+  assert.equal(await p.locator('.intro-cover').getAttribute('src'),art)
+  await click('Начать слушать')
+  await intro.waitFor({state:'detached'})
+  await p.locator('.sleeve img').waitFor()
+  assert.equal(await p.locator('.sleeve img').getAttribute('src'),art)
+  assert.deepEqual(await saved(),before)
+  assert.equal(await p.locator('.sync-setup,.leave-example').count(),0)
+  assert.equal((await calls(p,'open_streaming_service')).length,0)
+  assert.equal(requests.length+manualRequests.length+artRequests.length,0)
+  await p.close()
+
+  const skip=await surface('player',1024,600,true,null,false,true)
+  await btn(skip,'Пропустить').click()
+  await checkIdle(skip) // a paused session is not playback
+  await setTrack(skip,{playing:true})
+  await btn(skip,'Пауза').waitFor()
+  assert.equal(await skip.locator('.sync-setup,.music-intro').count(),0)
+  await skip.reload()
+  await btn(skip,'Воспроизвести').waitFor()
+  assert.equal(await skip.locator('.sync-setup,.music-intro').count(),0)
+  assert.equal((await calls(skip,'open_streaming_service')).length,0)
+  await skip.close()
+  console.log('PASS music intro, five explicit launches, resume, back, skip, replay, silent and active playback, real cover')
+}
 try {
+  await checkIntro()
   const gallery=await surface('',1320,860,false)
   const pickFont=gallery.locator('.font select')
   assert.equal(await pickFont.inputValue(),'Manrope')
@@ -296,6 +450,8 @@ try {
   await setup.keyboard.press('ArrowRight')
   await checkIdle(setup)
   await setTrack(setup,{})
+  await btn(setup,'Настройки плеера').click()
+  await setup.getByRole('button',{name:/Приоритет поиска/}).click()
   const dialog=setup.getByRole('dialog',{name:'Как подсвечивать текст?'})
   await dialog.waitFor()
   await changeFont(setup,'Georgia')
@@ -347,7 +503,7 @@ try {
   assert.equal(await setup.evaluate(()=>localStorage.getItem('mockPriority')),'words')
   await setup.close()
   requests.length=manualRequests.length=0
-  console.log('PASS first visit, remembered priority, keyboard, reduced motion, consent and cache upgrade')
+  console.log('PASS manual priority dialog, keyboard, reduced motion, consent and cache upgrade')
   const v=await surface('player',1280,720)
   await btn(v,'Включить поиск').click()
   await v.locator('.song-line.current').waitFor()
@@ -956,7 +1112,7 @@ try {
   await f.close()
   console.log('PASS full lyrics, layout, motion reversal, seek, Esc and reading position')
   const web = await surface('player',1366,768,false)
-  await btn(web,'Готово').click()
+  await btn(web,'Пропустить').click()
   for(const [width,height] of [[1920,1080],[1366,768],[1280,720],[1024,600],[800,520],[390,844],[320,568]]) {
     await web.setViewportSize({width,height})
     await web.locator('.song-line.current').waitFor()

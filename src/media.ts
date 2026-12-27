@@ -45,14 +45,14 @@ function position(s: Snapshot) {
   return Math.min(s.duration, Math.max(0, pos))
 }
 
-export function useMedia(full: boolean, example = false, inert = false, onlineArt = false) {
+export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true) {
   const fake = example || !native
   // An outstanding first read should not flash the idle screen over a loaded track.
   const [snapshot, setMedia] = useState<Snapshot | null>()
   const media = snapshot ?? null
   const [error, setError] = useState(false)
   const [now, setNow] = useState(0)
-  const refresh = useRef<() => void>(() => {})
+  const refresh = useRef<() => Promise<void>>(async () => {})
   const busy = useRef<Action | null>(null)
   const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album]) : ''
   useEffect(() => {
@@ -95,7 +95,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       alive = false
       clearTimeout(timer)
       window.removeEventListener('focus', read)
-      refresh.current = () => {}
+      refresh.current = async () => {}
     }
   }, [fake, full, inert])
 
@@ -110,11 +110,11 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
         setMedia({ ...media, stamp: performance.now(), position: 0 })
     }
     tick()
-    if (media.playing && media.duration && !inert) {
+    if (media.playing && media.duration && !inert && runClock) {
       const timer = setInterval(tick, full ? 90 : 400)
       return () => clearInterval(timer)
     }
-  }, [media, fake, full, inert])
+  }, [media, fake, full, inert, runClock])
 
   async function act(action: Action, at?: number) {
     if (!media?.can[action] || busy.current) return
@@ -140,6 +140,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       report('Приложение не выполнило команду. Проверьте активный плеер Windows.')
     } finally { busy.current = null }
   }
-  return { media, pending:snapshot === undefined, ...artwork, error, now, act, identity, fake }
+  return { media, pending:snapshot === undefined, ...artwork, error, now, act, identity, fake,
+    refresh: () => refresh.current() }
 }
 export type Playback = ReturnType<typeof useMedia>

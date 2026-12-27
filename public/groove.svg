@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+  <defs>
+    <linearGradient id="sky" x2=".28" y2="1">
+      <stop stop-color="#1b231f"/><stop offset=".4" stop-color="#546049"/>
+      <stop offset=".7" stop-color="#c5bf82"/><stop offset="1" stop-color="#efe7bd"/>
+    </linearGradient>
+    <radialGradient id="haze"><stop stop-color="#fff5c2" stop-opacity=".85"/><stop offset="1" stop-color="#e5ce73" stop-opacity="0"/></radialGradient>
+    <linearGradient id="moon" x2="0" y2="1"><stop stop-color="#fffde2"/><stop offset="1" stop-color="#f8db93"/></linearGradient>
+    <linearGradient id="hills" x2="0" y2="1">
+      <stop stop-color="#899364"/><stop offset=".46" stop-color="#444f3c"/><stop offset="1" stop-color="#121c18"/>
+    </linearGradient>
+    <linearGradient id="velvet" x2=".16" y2="1">
+      <stop stop-color="#29382a"/><stop offset=".48" stop-color="#101d18"/><stop offset="1" stop-color="#0b110e"/>
+    </linearGradient>
+    <linearGradient id="silk"><stop stop-color="#9ca374"/><stop offset=".32" stop-color="#fff4b8"/>
+      <stop offset=".67" stop-color="#b9bb85"/><stop offset="1" stop-color="#fce8a9"/></linearGradient>
+    <filter id="paper" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <pattern id="grain" width="130" height="130" patternUnits="userSpaceOnUse">
+      <rect width="130" height="130" filter="url(#paper)" opacity=".34"/>
+    </pattern>
+    <path id="wave" d="M-50 269C109 218 192 511 404 395S586 253 700 294"/>
+    <g id="band">
+      <use href="#wave"/><use href="#wave" transform="translate(-4 5)"/>
+      <use href="#wave" transform="translate(-8 10)"/><use href="#wave" transform="translate(-12 15)"/>
+      <use href="#wave" transform="translate(-16 20)"/>
+    </g>
+    <path id="swell" d="M-50 494C164 482 121 336 332 430S565 477 790 358"/>
+    <g id="thread">
+      <use href="#swell"/><use href="#swell" transform="translate(6 5)"/>
+      <use href="#swell" transform="translate(12 10)"/><use href="#swell" transform="translate(18 15)"/>
+      <use href="#swell" transform="translate(24 20)"/>
+    </g>
+  </defs>
+  <rect width="640" height="640" fill="url(#sky)"/>
+  <circle cx="460" cy="320" r="330" fill="url(#haze)"/>
+  <circle cx="436" cy="262" r="108" fill="url(#moon)"/>
+  <path fill="#626946" opacity=".38" d="M0 292Q91 209 192 275T395 310T660 217V640H0Z"/>
+  <path fill="url(#hills)" d="M0 330Q86 388 230 310C396 216 460 446 650 274V640H0Z"/>
+  <path fill="url(#velvet)" d="M-50 269C109 218 192 511 404 395S586 253 700 294V640H-50Z"/>
+  <g stroke="url(#silk)" fill="none" stroke-width="1.8">
+    <use href="#band"/><use href="#band" transform="translate(-20 25)" opacity=".88"/>
+    <use href="#band" transform="translate(-40 50)" opacity=".74"/>
+    <use href="#band" transform="translate(-60 75)" opacity=".57"/>
+    <use href="#band" transform="translate(-80 100)" opacity=".4"/>
+    <use href="#band" transform="translate(-100 125)" opacity=".24"/>
+    <use href="#band" transform="translate(-120 150)" opacity=".13"/>
+  </g>
+  <path d="M-50 494C164 482 121 336 332 430S565 477 790 358V640H-50Z" fill="url(#velvet)"/>
+  <g stroke="url(#silk)" fill="none" stroke-width="2">
+    <use href="#thread"/><use href="#thread" transform="translate(30 25)" opacity=".8"/>
+    <use href="#thread" transform="translate(60 50)" opacity=".56"/>
+    <use href="#thread" transform="translate(90 75)" opacity=".36"/>
+    <use href="#thread" transform="translate(120 100)" opacity=".23"/>
+    <use href="#thread" transform="translate(150 125)" opacity=".11"/>
+  </g>
+  <g fill="#fdf9d9" font-family="Arial, sans-serif">
+    <text x="54" y="105" font-size="68" letter-spacing="9" font-weight="700">VITRA</text>
+    <text x="59" y="140" font-size="18" letter-spacing="10">MUSIC</text>
+    <g fill="none" stroke="#fdf9d9" stroke-width="3">
+      <circle cx="544" cy="72" r="20"/><circle cx="568" cy="72" r="20"/>
+    </g>
+    <text x="515" y="116" font-size="14" letter-spacing="3">STEREO</text>
+    <text x="60" y="596" font-size="15" letter-spacing="3">VTR — 001</text>
+    <text x="510" y="596" font-size="15" letter-spacing="2">33⅓ RPM</text>
+  </g>
+  <rect width="640" height="640" fill="url(#grain)" style="mix-blend-mode:overlay"/>
+</svg>
