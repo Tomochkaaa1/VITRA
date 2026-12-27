@@ -423,12 +423,13 @@ async function checkIntro() {
 async function checkMiniGlass(driver, webgl) {
   const page=await surface('music',409,165,true,'lines',false,false,driver)
   await page.waitForFunction(()=>document.querySelector('.mini-source')?.naturalWidth===409, null, {timeout:25000})
+  await page.evaluate(()=>window.patch({id:'music',changes:{x:0,y:0}}))
   const measure=async (blur,glass,transparency=92)=>{
     await page.evaluate(changes=>window.patch({id:'music',changes}),{blur,glass,transparency})
     await page.waitForFunction(blur=>document.querySelector('.mini-glass').style.getPropertyValue('--glass-card-blur')===blur+'px',blur)
     if(webgl) await page.locator('.mini-glass[data-glass-ready]').waitFor()
     await page.waitForTimeout(350)
-    const bytes=await page.screenshot()
+    const bytes=await page.screenshot({omitBackground:true})
     return page.evaluate(async data=>{
       const bitmap=await createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/png'}))
       const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')
@@ -436,7 +437,10 @@ async function checkMiniGlass(driver, webgl) {
       const row=(x,y,n)=>Array.from(ctx.getImageData(x,y,n,1).data).filter((_,i)=>i%4===1)
       const values=row(180,14,192)
       const mean=values.reduce((a,b)=>a+b)/values.length
-      return {mean,range:Math.max(...values)-Math.min(...values),edge:row(4,58,18)}
+      const alpha=(x,y)=>ctx.getImageData(x,y,1,1).data[3]
+      return {mean,range:Math.max(...values)-Math.min(...values),edge:row(3,58,10),
+        rim:[[5,80],[403,80],[204,5],[204,159],[13,13]].map(([x,y])=>alpha(x,y)),
+        centre:alpha(300,72)}
     },Array.from(bytes))
   }
   const sharp=await measure(1,0), bent=await measure(1,100), frosted=await measure(16,100)
@@ -444,7 +448,22 @@ async function checkMiniGlass(driver, webgl) {
   console.log('Mini-player',webgl?'WebGL2':'CSS','stripe ranges',sharp.range,bent.range,frosted.range,clear.range)
   assert(sharp.range>110 && frosted.range<sharp.range*.36 && clear.range<sharp.range*.36)
   assert(Math.abs(frosted.mean-sharp.mean)<35)
-  if(webgl) assert(bent.edge.some((v,i)=>Math.abs(v-sharp.edge[i])>50))
+  assert(bent.edge.some((v,i)=>Math.abs(v-sharp.edge[i])>50))
+  // Keep the wallpaper visible in the reference shot even with the lens off.
+  const mask=await page.addStyleTag({content:'.mini-backdrop {--gloss:1!important}'})
+  const flat=await measure(0,0,100)
+  await mask.evaluate(el=>el.remove())
+  const lens=await measure(0,100,100)
+  assert(lens.edge.some((v,i)=>Math.abs(v-flat.edge[i])>70))
+  assert(lens.rim.every(a=>a>230) && lens.centre===0,JSON.stringify(lens))
+  assert.equal((await measure(0,0,100)).rim[0],0)
+  for(const transparency of [90,100]){
+    await page.evaluate(transparency=>window.patch({id:'music',changes:{transparency}}),transparency)
+    await page.waitForFunction(t=>Number(getComputedStyle(document.querySelector('.mini-backdrop')).getPropertyValue('--shade'))===1-t/100,transparency)
+    for(const selector of ['.mini-info strong','.mini-info > span','.transport button']){
+      assert.equal(await page.locator(selector).first().evaluate(el=>getComputedStyle(el).color),'rgb(255, 255, 255)')
+    }
+  }
   await page.emulateMedia({contrast:'more'})
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.mini-glass')).display==='none')
   await page.close()
@@ -909,9 +928,9 @@ try {
       const bitmap=await createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/png'}))
       const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')
       ctx.drawImage(bitmap,0,0)
-      return {alpha:ctx.getImageData(300,14,1,1).data[3], cover:ctx.getImageData(65,70,1,1).data[3],
+      return {alpha:ctx.getImageData(300,64,1,1).data[3], cover:ctx.getImageData(65,70,1,1).data[3],
         edge:ctx.getImageData(60,0,1,1).data[3],
-        target:document.elementFromPoint(300,14).classList.contains('music-open')}
+        target:document.elementFromPoint(300,64).classList.contains('music-open')}
     },Array.from(bytes))
     assert(Math.abs(sample.alpha-(1-transparency/100)*255)<=1,JSON.stringify(sample))
     assert.equal(sample.cover,255)

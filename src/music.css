@@ -7,9 +7,10 @@
 .music-options > .toggle { margin-top:14px; max-width:440px }
 .floating-music { cursor: pointer }
 .floating-music .resize { right: 3%; bottom: 6%; width: 17px; height: 17px }
+.mini-player, .mini-backdrop, .mini-rim { --mini-radius:min(10cqw,20cqh) }
 .mini-player {
   --side: min(76cqh,32cqw);
-  position: absolute; inset:0; border-radius: min(10cqw,20cqh);
+  position: absolute; inset:0; border-radius:var(--mini-radius);
   display: grid; align-items:center; grid-template-columns: var(--side) minmax(0,1fr);
   gap: 5cqw; padding: 0 6cqw 0 5cqw; overflow:hidden; isolation:isolate;
 }
@@ -18,7 +19,7 @@
 body.transparent:has(.floating-music), body.transparent:has(.floating-music) #root { height:100dvh }
 .mini-backdrop {
   position:absolute; inset:0; pointer-events:none; overflow:hidden;
-  border-radius:min(10cqw,20cqh);
+  border-radius:var(--mini-radius);
 }
 .mini-source { position:absolute; width:100%; height:100%; max-width:none; object-fit:cover }
 .mini-backdrop > .mini-glass {
@@ -26,11 +27,33 @@ body.transparent:has(.floating-music), body.transparent:has(.floating-music) #ro
   background:rgb(21 27 39 / var(--mini-tint));
   backdrop-filter:blur(var(--frost)) saturate(calc(1 + .25 * var(--gloss)));
 }
-/* With zero frost let the actual desktop show through, including at 100%.
-   With frost, transparency adjusts the tint, never the blur radius. */
-.floating-music .mini-backdrop[data-clear=true] { filter:opacity(var(--shade)) }
+/* Use the player's SVG displacement map when the WebGL lens is unavailable. */
+.mini-backdrop > .mini-bevel {
+  position:absolute; inset:0; border-radius:inherit; opacity:var(--gloss);
+  --liquid-strength:0; --liquid-frost:0px;
+}
+.mini-glass[data-glass-ready] + .mini-bevel { display:none }
+/* Fade the wallpaper out in the flat centre only. The mask follows
+   the bezel around each corner, even with no tint and no frost. */
+.floating-music .mini-backdrop[data-clear=true] {
+  --r:var(--mini-radius);
+  --span:calc(100% - 2 * var(--r));
+  --edge:rgb(0 0 0 / var(--gloss));
+  --flat:rgb(0 0 0 / var(--shade));
+  --band:var(--edge) calc(var(--r) * .17), transparent calc(var(--r) * .62)
+    calc(100% - var(--r) * .62), var(--edge) calc(100% - var(--r) * .17);
+  --arc:transparent calc(var(--r) * .38), var(--edge) calc(var(--r) * .83);
+  mask:
+    linear-gradient(var(--flat) 0 0),
+    linear-gradient(var(--band)) center / var(--span) 100% no-repeat,
+    linear-gradient(to right, var(--band)) center / 100% var(--span) no-repeat,
+    radial-gradient(circle at 100% 100%, var(--arc)) left top / var(--r) var(--r) no-repeat,
+    radial-gradient(circle at 0 100%, var(--arc)) right top / var(--r) var(--r) no-repeat,
+    radial-gradient(circle at 0 0, var(--arc)) right bottom / var(--r) var(--r) no-repeat,
+    radial-gradient(circle at 100% 0, var(--arc)) left bottom / var(--r) var(--r) no-repeat;
+}
 .mini-rim {
-  position:absolute; inset:0; border-radius:min(10cqw,20cqh); pointer-events:none; opacity:var(--gloss);
+  position:absolute; inset:0; border-radius:var(--mini-radius); pointer-events:none; opacity:var(--gloss);
   background:linear-gradient(159deg,#ffffff26,transparent 36% 77%,#ffffff0b);
   box-shadow:inset 0 1px 3px #ffffff57, inset 0 2px 9px #ffffff24,
     inset 0 -2px 6px #ffffff18, inset 0 0 0 1px #ffffff36;
@@ -41,14 +64,15 @@ body.transparent:has(.floating-music), body.transparent:has(.floating-music) #ro
   mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
   mask-composite:exclude;
 }
-.mini-backdrop ~ .mini-player { color:#fff; text-shadow:0 1px 3px #0005 }
-.mini-backdrop[data-light=true] ~ .mini-player { color:#10141c; text-shadow:0 1px 3px #ffffff42 }
+.mini-backdrop ~ .mini-player { color:white; text-shadow:0 1px 2px #000b, 0 1px 6px #0007 }
+.mini-backdrop ~ .mini-player .transport svg { filter:drop-shadow(0 1px 2px #0008) }
 .mini-backdrop ~ .mini-player .mini-progress { background:color-mix(in srgb,currentColor 24%,transparent) }
 .mini-backdrop ~ .mini-player .mini-info > span { opacity:.94 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
-  .widget .mini-backdrop { filter:none!important; background:#151b27 }
+  .widget .mini-backdrop { mask:none!important; background:#151b27 }
   .mini-backdrop > *, .mini-rim { display:none }
   .widget .mini-backdrop ~ .mini-player { color:white; text-shadow:none }
+  .widget .mini-backdrop ~ .mini-player .transport svg { filter:none }
 }
 .mini-cover { width:100%; aspect-ratio:1; object-fit:cover; border-radius: 14%; box-shadow:0 2cqh 7cqh #0b031845, 0 0 0 1px #fff2 }
 .mini-info { text-align:left; display:flex; flex-direction:column; justify-content:center; min-width:0; line-height:1.26 }
