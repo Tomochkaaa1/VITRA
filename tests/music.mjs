@@ -21,8 +21,8 @@ const yaml = [
   '- text: Следующая строка','  start_ms: 31000',
 ].join('\n')
 const csp = JSON.parse(await fs.readFile('src-tauri/tauri.conf.json','utf8')).app.security.csp
-async function surface(hash, width, height, live = true, priority = 'lines', idle = false, firstRun = false) {
-  const page = await browser.newPage({viewport:{width,height}, reducedMotion:'reduce', hasTouch:true})
+async function surface(hash, width, height, live = true, priority = 'lines', idle = false, firstRun = false, driver = browser) {
+  const page = await driver.newPage({viewport:{width,height}, reducedMotion:'reduce', hasTouch:true})
   page.setDefaultTimeout(7500)
   page.on('pageerror', err => errors.push(String(err)))
   page.on('console',m=>{ if(m.type()==='error')errors.push(m.text().slice(0,160)) })
@@ -121,7 +121,16 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
           return [{artist,title,album:'Другой альбом',duration,hash:'c'.repeat(32)},
             {artist,title,album,duration,hash:'a'.repeat(32)}]
         }
-        if(method==='wallpaper')return new TextEncoder().encode(png).buffer
+        if(method==='wallpaper'){
+          if(hash!=='music')return new TextEncoder().encode(png).buffer
+          const wall=new OffscreenCanvas(innerWidth,innerHeight)
+          const ctx=wall.getContext('2d')
+          for(let x=0;x<innerWidth;x+=12){
+            ctx.fillStyle=x%24?'#e7ebf0':'#172333'
+            ctx.fillRect(x,0,12,innerHeight)
+          }
+          return (await wall.convertToBlob()).arrayBuffer()
+        }
         if(method==='media_action'){
           if(args.action==='toggle')window.track.playing=!window.track.playing
           if(args.action==='seek')window.track.position=args.at
@@ -411,7 +420,39 @@ async function checkIntro() {
   requests.length=0
   console.log('PASS music intro, five explicit launches, resume, back, skip, replay, silent and active playback, real cover')
 }
+async function checkMiniGlass(driver, webgl) {
+  const page=await surface('music',409,165,true,'lines',false,false,driver)
+  await page.waitForFunction(()=>document.querySelector('.mini-source')?.naturalWidth===409, null, {timeout:25000})
+  const measure=async (blur,glass,transparency=92)=>{
+    await page.evaluate(changes=>window.patch({id:'music',changes}),{blur,glass,transparency})
+    await page.waitForFunction(blur=>document.querySelector('.mini-glass').style.getPropertyValue('--glass-card-blur')===blur+'px',blur)
+    if(webgl) await page.locator('.mini-glass[data-glass-ready]').waitFor()
+    await page.waitForTimeout(350)
+    const bytes=await page.screenshot()
+    return page.evaluate(async data=>{
+      const bitmap=await createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/png'}))
+      const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')
+      ctx.drawImage(bitmap,0,0)
+      const row=(x,y,n)=>Array.from(ctx.getImageData(x,y,n,1).data).filter((_,i)=>i%4===1)
+      const values=row(180,14,192)
+      const mean=values.reduce((a,b)=>a+b)/values.length
+      return {mean,range:Math.max(...values)-Math.min(...values),edge:row(4,58,18)}
+    },Array.from(bytes))
+  }
+  const sharp=await measure(1,0), bent=await measure(1,100), frosted=await measure(16,100)
+  const clear=await measure(28,100,100)
+  console.log('Mini-player',webgl?'WebGL2':'CSS','stripe ranges',sharp.range,bent.range,frosted.range,clear.range)
+  assert(sharp.range>110 && frosted.range<sharp.range*.36 && clear.range<sharp.range*.36)
+  assert(Math.abs(frosted.mean-sharp.mean)<35)
+  if(webgl) assert(bent.edge.some((v,i)=>Math.abs(v-sharp.edge[i])>50))
+  await page.emulateMedia({contrast:'more'})
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.mini-glass')).display==='none')
+  await page.close()
+}
 try {
+  await checkMiniGlass(browser,false)
+  const gpu=await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']})
+  try { await checkMiniGlass(gpu,true) } finally { await gpu.close() }
   await checkIntro()
   const gallery=await surface('',1320,860,false)
   const pickFont=gallery.locator('.font select')
@@ -861,8 +902,8 @@ try {
   // Measure the centre and the rim separately. The transparent panel must
   // still own the pointer without fading the cover or the glass edge.
   for (const transparency of [0,50,100]) {
-    await w.evaluate(transparency=>window.patch({id:'music',changes:{transparency,blur:22,glass:100}}),transparency)
-    await w.waitForFunction(t=>Number(getComputedStyle(document.querySelector('.mini-backdrop')).opacity)===1-t/100,transparency)
+    await w.evaluate(transparency=>window.patch({id:'music',changes:{transparency,blur:0,glass:100}}),transparency)
+    await w.waitForFunction(t=>Number(getComputedStyle(document.querySelector('.mini-backdrop')).getPropertyValue('--shade'))===1-t/100,transparency)
     const bytes=await w.screenshot({omitBackground:true})
     const sample=await w.evaluate(async data=>{
       const bitmap=await createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/png'}))
@@ -878,7 +919,7 @@ try {
     assert.equal(sample.target,true)
   }
   assert.equal(await w.locator('.wall-sample,.lens').count(),0)
-  await w.waitForFunction(()=>getComputedStyle(document.querySelector('.mini-lens')).backdropFilter.includes('url('))
+  assert.equal(await w.locator('.mini-glass[data-glass-host]').count(),1)
   await w.evaluate(()=>window.patch({id:'music',changes:{glass:0}}))
   await w.waitForFunction(()=>getComputedStyle(document.querySelector('.mini-rim')).opacity==='0')
   await w.evaluate(()=>window.patch({id:'music',changes:{panel:false,glass:100}}))
@@ -939,6 +980,9 @@ try {
   assert((await calls(w,'drag')).length > 0)
   const stopped = (await calls(w,'drag')).length
   await w.mouse.move(45,76)
+  await btn(w,'Открыть плеер').press('Enter')
+  await w.touchscreen.tap(72,73)
+  assert.equal((await calls(w,'open_player')).length,3)
   assert.equal((await calls(w,'drag')).length,stopped)
   for(const [width,height] of [[164,94],[300,300],[900,100],[364,158],[364,148]]) {
     await w.setViewportSize({width,height})

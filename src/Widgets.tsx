@@ -5,6 +5,7 @@ import { DesktopNote, NoteText } from './DesktopNote'
 import { Stretch } from './Stretch'
 import { Prism } from './Prism'
 import { MusicWidget, openPlayer } from './Music'
+import type { MusicBackdrop } from './MusicGlass'
 import { GlassCard } from './components/liquid-glass/glass-card'
 import {
   type Widget,
@@ -203,6 +204,7 @@ export function WidgetView({
   p,
   preview = false,
   background,
+  musicBackdrop,
   desktop = false,
   locked = false,
 }: {
@@ -210,6 +212,7 @@ export function WidgetView({
   p: Widget
   preview?: boolean
   background?: ReactNode
+  musicBackdrop?: MusicBackdrop
   desktop?: boolean
   locked?: boolean
 }) {
@@ -251,7 +254,7 @@ export function WidgetView({
       {id === 'clock' ? (
         <Clock p={p} background={background} />
       ) : id === 'music' ? (
-        <MusicWidget inert={!preview && !desktop} panel={p.panel} background={background} />
+        <MusicWidget inert={!preview && !desktop} prefs={p} backdrop={musicBackdrop} />
       ) : id === 'notes' ? (
         desktop ? (
           <DesktopNote key={p.file} file={p.file} locked={locked} />
@@ -268,7 +271,7 @@ export function WidgetView({
 export function useWallpaper(enabled: boolean) {
   const [src, set] = useState('')
   useEffect(() => {
-    if (!enabled || !native) return
+    if (!enabled || !native) { set(''); return }
     let url = '',
       alive = true
     invoke<ArrayBuffer>('wallpaper')
@@ -278,7 +281,7 @@ export function useWallpaper(enabled: boolean) {
           set(url)
         }
       })
-      .catch(() => set(''))
+      .catch(() => { if (alive) set('') })
     return () => {
       alive = false
       if (url) URL.revokeObjectURL(url)
@@ -290,7 +293,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
   const p = config[id]
   const prism = id === 'clock' && p.face === 'Prism'
   const blur = prism ? p.prismBlur : p.panel ? p.blur : 0
-  const wall = useWallpaper(blur > 0 && (id !== 'music' || p.transparency < 100))
+  const wall = useWallpaper(id === 'music' ? p.panel : blur > 0)
   type Placement = Box & { monitor: string }
   type Gesture = {
     pointer: number
@@ -360,7 +363,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
   }
   const display = displayFor(config.displays, rect.monitor)
   const sampledWall =
-    wall && blur > 0 ? (
+    id !== 'music' && wall && blur > 0 ? (
       <div
         className="wall-sample"
         style={{
@@ -370,7 +373,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
           top: (-100 * rect.y) / rect.h + '%',
           backgroundImage: 'url(' + wall + ')',
           filter: 'blur(' + blur + 'px)',
-          opacity: Math.min(id === 'music' ? 0.6 : 0.94, blur / 5),
+          opacity: Math.min(0.94, blur / 5),
         }}
       />
     ) : null
@@ -399,13 +402,14 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
       onPointerUp={finish}
       onPointerCancel={finish}
     >
-      {!prism && id !== 'music' && sampledWall}
+      {!prism && sampledWall}
       <WidgetView
         p={prism ? { ...p, w: rect.w, h: rect.h } : p}
         id={id}
         desktop
         locked={config.locked}
-        background={prism || id === 'music' ? sampledWall : null}
+        background={prism ? sampledWall : null}
+        musicBackdrop={id === 'music' ? {url:wall, display, rect, moving:!!start.current?.last} : undefined}
       />
       {!config.locked && !noteEditor && <div className="resize" title="Изменить размер" />}
     </div>

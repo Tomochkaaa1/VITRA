@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { MusicGlass, type MusicBackdrop } from './MusicGlass'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
@@ -158,34 +159,29 @@ function Position({player, compact = false, inert = false}: {player: Playback; c
   </div>
 }
 
-export function MusicWidget({inert, panel, background}: {inert: boolean; panel: boolean; background?: ReactNode}) {
+export function MusicWidget({inert, prefs, backdrop}: {inert: boolean; prefs: Widget; backdrop?: MusicBackdrop}) {
   const player = useMedia(false, false, inert)
   const {media, cover, error} = player
-  return <div className={'mini-player' + (!media ? ' resting' : '')}>
-    {panel && <>
-      <div className="mini-backdrop" aria-hidden="true">
-        {background}
-        <img className="mini-mist" src={media ? cover : '/forest.svg'} alt="" draggable={false}/>
-        <LiquidGlass as="i" surface="lens" className="mini-lens" aria-hidden="true"/>
-      </div>
-      <div className="mini-rim" aria-hidden="true"/>
-    </>}
-    {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
-    {media ? <>
-      <img className="mini-cover" src={cover} alt="" draggable={false}/>
-      <div className="mini-info">
-        <strong>{media.title}</strong><span>{media.artist || appName(media.source)}</span>
-        <Position key={player.identity} player={player} compact inert={inert}/>
-        {!inert && <Transport player={player} compact/>}
-      </div>
-    </> : !player.pending && <>
-      <span className="idle-note" aria-hidden="true"><Music2/></span>
-      <div className="mini-info">
-        <strong>{error ? 'Нет доступа' : 'Включите музыку'}</strong>
-        <div className="mini-invite">Открыть плеер <ArrowUpRight size={15}/></div>
-      </div>
-    </>}
-  </div>
+  return <>
+    {prefs.panel && <MusicGlass prefs={prefs} backdrop={backdrop} fallback={media ? cover : '/forest.svg'}/>}
+    <div className={'mini-player' + (!media ? ' resting' : '')} data-glass-skip="">
+      {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
+      {media ? <>
+        <img className="mini-cover" src={cover} alt="" draggable={false}/>
+        <div className="mini-info">
+          <strong>{media.title}</strong><span>{media.artist || appName(media.source)}</span>
+          <Position key={player.identity} player={player} compact inert={inert}/>
+          {!inert && <Transport player={player} compact/>}
+        </div>
+      </> : !player.pending && <>
+        <span className="idle-note" aria-hidden="true"><Music2/></span>
+        <div className="mini-info">
+          <strong>{error ? 'Нет доступа' : 'Включите музыку'}</strong>
+          <div className="mini-invite">Открыть плеер <ArrowUpRight size={15}/></div>
+        </div>
+      </>}
+    </div>
+  </>
 }
 
 export function MusicOptions({p, update}: { p: Widget; update: Update }) {
