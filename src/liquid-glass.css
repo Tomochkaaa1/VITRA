@@ -57,16 +57,17 @@
 [data-liquid=trigger]::before, [data-liquid=toolbar]::before { opacity:.36 }
 [data-liquid=trigger]::after, [data-liquid=toolbar]::after { opacity:.18 }
 
+.liquid-reflection { display:none }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
-  :is(button,dialog,div) > .liquid-optics::after {
-    content:""; position:absolute; left:-138px; top:-90px; width:276px; height:180px;
+  .liquid-optics > .liquid-reflection {
+    display:block; position:absolute; left:-138px; top:-90px; width:276px; height:180px;
     background:radial-gradient(closest-side,#ffffff20,transparent);
-    translate:var(--light-position,50% 50%);
+    transform:translate(50%,50%);
     opacity:0; transition:opacity .2s ease-out;
   }
-  [data-liquid]:hover > .liquid-optics::after { opacity:.64 }
-  [data-liquid=panel]:hover > .liquid-optics::after { opacity:.36 }
-  [data-liquid]:active > .liquid-optics::after { opacity:1 }
+  [data-liquid]:hover > .liquid-optics > .liquid-reflection { opacity:.64; will-change:transform }
+  [data-liquid=panel]:hover > .liquid-optics > .liquid-reflection { opacity:.36 }
+  [data-liquid]:active > .liquid-optics > .liquid-reflection { opacity:1 }
 }
 @media (hover:hover) {
   button[data-liquid]:enabled:hover { --liquid-strength:.84 }

@@ -190,6 +190,14 @@ async function checkGlass(page) {
   await page.emulateMedia({contrast:'no-preference'})
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.service-picker')).backdropFilter.includes('url('))
   assert.deepEqual(await pane.boundingBox(),clip)
+  // Cursor movement must only change the reflection, not invalidate the SVG.
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  const optics=pane.locator(':scope > .liquid-optics')
+  const previous=await optics.getAttribute('style')
+  await pane.dispatchEvent('pointermove',{pointerType:'mouse',clientX:clip.x+90,clientY:clip.y+60})
+  await page.waitForFunction(()=>document.querySelector('.service-picker .liquid-reflection')?.style.transform)
+  assert.equal(await optics.getAttribute('style'),previous)
+  await page.emulateMedia({reducedMotion:'reduce'})
   console.log('PASS real edge refraction, undistorted centre and high contrast without WebGL')
 }
 

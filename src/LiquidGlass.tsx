@@ -46,6 +46,7 @@ function bevelMap(width: number, height: number, radius: number) {
 const Refraction = memo(function Refraction({ interactive }: { interactive: boolean }) {
   const id = 'liquid-' + useId()
   const optics = useRef<HTMLElement>(null)
+  const reflection = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const node = optics.current!
     const host = node.parentElement!
@@ -78,8 +79,8 @@ const Refraction = memo(function Refraction({ interactive }: { interactive: bool
     }
     observe()
     solid.addEventListener('change', observe)
-    // Move a small reflection independently of the backdrop and the contents.
-    // No React updates, no repaints of the whole panel and no idle frame loop.
+    // Keep movement on its own layer. An inherited custom property here
+    // would also invalidate the SVG filter on every pointer movement.
     let frame = 0, x = 0, y = 0
     function move(event: PointerEvent) {
       if (still.matches || solid.matches || event.pointerType === 'touch') return
@@ -89,7 +90,7 @@ const Refraction = memo(function Refraction({ interactive }: { interactive: bool
       frame = requestAnimationFrame(() => {
         frame = 0
         const rect = host.getBoundingClientRect()
-        node.style.setProperty('--light-position', Math.round(x - rect.left) + 'px ' + Math.round(y - rect.top) + 'px')
+        reflection.current!.style.transform = `translate3d(${Math.round(x - rect.left)}px,${Math.round(y - rect.top)}px,0)`
       })
     }
     if (interactive) host.addEventListener('pointermove', move, { passive:true })
@@ -108,6 +109,7 @@ const Refraction = memo(function Refraction({ interactive }: { interactive: bool
         <feDisplacementMap in="SourceGraphic" in2="bezel" xChannelSelector="R" yChannelSelector="G"/>
       </filter>
     </defs></svg>
+    {interactive && <i ref={reflection} className="liquid-reflection"/>}
   </i>
 })
 
