@@ -41,7 +41,7 @@ function cache(key: string, entry: Entry) {
     localStorage.setItem('lrclib-recent', JSON.stringify(keys.slice(0,30)))
   } catch { /* Can still show the chosen recording for this session. */ }
 }
-export function useLyrics(player: Playback, online: boolean, visible: boolean, priority: LyricsPriority) {
+export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online', priority: LyricsPriority) {
   const { media, fake } = player
   const title = media?.title?.trim() || '', artist = media?.artist?.trim() || ''
   const album = media?.album || '', duration = Math.round(media?.duration || 0)
@@ -63,14 +63,16 @@ export function useLyrics(player: Playback, online: boolean, visible: boolean, p
     const stored = read('lrclib:' + key)
     const entry = cachedEntry(stored)
     if (entry?.picked) { set({...entry, key, status:'ready'}); return }
-    if (!online || !visible) { set({key, status:'off'}); return }
+    if (lookup === 'off') { set({key, status:'off'}); return }
     // Recheck older caches and new preferences without blanking the previous text.
     const legacy = entry?.text || (stored && !stored.startsWith('{') ? stored : '')
     const restore = () => set({key, text:legacy, source:'LRCLIB', status:'ready'})
     if (legacy) {
       restore()
+      if (lookup === 'cached') return
       if (entry?.priority === priority && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
-    } else set({key, status:'loading'})
+    } else if (lookup === 'cached') { set({key, status:'off'}); return }
+    else set({key, status:'loading'})
     let alive = true
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 11500)
@@ -93,7 +95,7 @@ export function useLyrics(player: Playback, online: boolean, visible: boolean, p
       } finally { clearTimeout(timeout) }
     }, 420)
     return () => { alive = false; clearTimeout(start); clearTimeout(timeout); controller.abort() }
-  }, [key, title, artist, album, duration, online, visible, revision, fake, choice, priority])
+  }, [key, title, artist, album, duration, lookup, revision, fake, choice, priority])
   const data = state.key === key ? state : {key, status:'loading' as const}
   const linesOnly = priority === 'lines' && !data.local && !data.picked
   const sheet = useMemo(() => {

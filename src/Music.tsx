@@ -328,7 +328,17 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const online = !!config.music.onlineLyrics
   const priority = config.music.lyricsPriority === 'lines' ? 'lines' : 'words'
   const [setup, showSetup] = useState(false)
-  const lyrics = useLyrics(player, online && !intro, visible, priority)
+  // A paused track is still useful when reopening step 3. Going through
+  // "Continue without music" keeps the demo until playback actually starts.
+  const [silentIntro, setSilentIntro] = useState(false)
+  const playing = !fake && !!media?.playing
+  useEffect(() => {
+    if (playing) setSilentIntro(false)
+    else if (step === 'listen') setSilentIntro(true)
+  }, [step, playing])
+  const liveIntro = intro && !fake && !!media && (playing || !silentIntro)
+  const lookupOnline = online && (intro ? step === 'lyrics' && liveIntro : visible)
+  const lyrics = useLyrics(player, lookupOnline ? 'online' : liveIntro ? 'cached' : 'off', priority)
   const {stage, full, toggle} = useLyricsView(!intro && visible && !!media)
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
@@ -381,6 +391,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     style={{'--art-color':tone.color, '--player-font':playerFont(config.music.font)} as CSSProperties}>
     <PlayerNotice/>
     {(intro || leaving) && <MusicIntro step={step} music={config.music} update={update} player={session}
+      lyrics={liveIntro ? lyrics : undefined}
       close={close} finish={finishIntro} exited={() => {
         leave(false)
         stage.current?.focus({preventScroll:true})

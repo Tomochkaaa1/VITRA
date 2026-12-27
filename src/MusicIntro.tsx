@@ -6,6 +6,7 @@ import { LyricsChoices } from './LyricsSetup'
 import { openService, services } from './Streaming'
 import { afterSave, defaultPlayerGlass, type MusicStep, type Update, type Widget } from './model'
 import type { Playback } from './media'
+import type { Sheet } from './lyrics'
 import { followGlass } from './components/liquid-glass/glass-layer'
 import './music-intro.css'
 
@@ -66,6 +67,7 @@ function Listen({service, next, error}: {service: typeof services[number]; next:
 
 type IntroProps = {
   step: MusicStep; music: Widget; update: Update; player: Playback
+  lyrics?: {sheet: Sheet; offset: number}
   close: () => void; finish: () => void; exited: () => void; preview: (live: boolean) => ReactNode
 }
 
@@ -167,7 +169,7 @@ function revealPlayer(root: HTMLElement, done: () => void) {
   return () => { fade.onfinish = null; fade.cancel(); animations.forEach(a => a.cancel()) }
 }
 
-export function MusicIntro({step, music, update, player, close, finish, exited, preview}: IntroProps) {
+export function MusicIntro({step, music, update, player, lyrics, close, finish, exited, preview}: IntroProps) {
   const root = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const service = sources.find(item => item.id === music.streamingService)
@@ -275,6 +277,8 @@ export function MusicIntro({step, music, update, player, close, finish, exited, 
         {page === 'listen' && service && <Listen service={service} error={player.error} next={() => go('lyrics')}/>}
         {page === 'lyrics' && <LiquidGlass as="div" surface="panel" className="sync-setup" data-mode={priority}>
           <LyricsChoices mode={priority} select={lyricsPriority => go('lyrics',{lyricsPriority})}
+            song={lyrics && player.media ? {cover:player.art?.url, title:player.media.title, artist:player.media.artist,
+              sheet:lyrics.sheet, time:player.media.position + lyrics.offset} : undefined}
             submit={() => go('style',{lyricsPriority:priority})}/>
         </LiquidGlass>}
         {page === 'style' && <Personalize music={music} player={player} update={update} preview={preview} next={() => go('ready')}/>}
