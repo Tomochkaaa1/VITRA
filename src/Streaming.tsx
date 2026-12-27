@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, Music2, Play, X } from 'lucide-react'
-import { GlassButton } from './components/liquid-glass/glass-button'
+import { LiquidGlass } from './LiquidGlass'
 
 export const services = [
   {id:'spotify', name:'Spotify'}, {id:'yandex', name:'Яндекс Музыка'},
@@ -21,20 +21,20 @@ export function ServicePicker({selected, choose, close}: {
     current?.focus()
     return () => dialog.close()
   },[])
-  return <dialog className="service-picker" ref={ref} aria-labelledby="service-title"
+  return <LiquidGlass as="dialog" surface="panel" className="service-picker" ref={ref} aria-labelledby="service-title"
     onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div>
       <div className="row">
         <h2 id="service-title">Стриминговый сервис</h2>
-        <button aria-label="Закрыть выбор сервиса" onClick={close}><X size={18}/></button>
+        <LiquidGlass as="button" surface="control" aria-label="Закрыть выбор сервиса" onClick={close}><X size={18}/></LiquidGlass>
       </div>
-      {services.map(service => <button key={service.id} className="service-option"
+      {services.map(service => <LiquidGlass as="button" surface="option" key={service.id} className="service-option"
         aria-pressed={selected === service} onClick={() => choose(service.id)}>
         {service.name}{selected === service && <Check size={18}/>}
-      </button>)}
+      </LiquidGlass>)}
       <p>Spotify и Яндекс Музыка откроются в приложении, если оно установлено. Остальные сервисы откроются в браузере.</p>
     </div>
-  </dialog>
+  </LiquidGlass>
 }
 
 export function IdlePlayer({error, service, select}: {error: boolean; service?: Service; select: () => void}) {
@@ -49,10 +49,10 @@ export function IdlePlayer({error, service, select}: {error: boolean; service?: 
     <h2 id="idle-title">{error ? 'Нет доступа к музыке' : 'Что послушаем?'}</h2>
     <p>{error ? 'Запустите VITRA от обычного пользователя и снова включите музыку.'
       : <>{service ? 'Выбранный сервис — ' + service.name + '.' : 'Включите музыку в приложении или браузере.'}<br/>Трек появится здесь автоматически.</>}</p>
-    <GlassButton material="clear" tint={0} size="lg" icon={<Play fill="currentColor"/>} iconPosition="start"
+    <LiquidGlass as="trigger" material="clear" tint={0} size="lg" icon={<Play fill="currentColor"/>} iconPosition="start"
       aria-haspopup={service ? undefined : 'dialog'} onClick={launch}>
       {service ? 'Включить стриминговый сервис' : 'Выберите стриминговый сервис'}
-    </GlassButton>
-    {failed && failed === service?.id && <small role="alert">Не удалось открыть сервис. Проверьте браузер по умолчанию.</small>}
+    </LiquidGlass>
+    {failed && failed === service?.id && <LiquidGlass as="small" surface="notice" role="alert">Не удалось открыть сервис. Проверьте браузер по умолчанию.</LiquidGlass>}
   </section>
 }

@@ -53,6 +53,7 @@ import '@fontsource-variable/manrope/index.css'
 import './font.css'
 import './styles.css'
 import './music.css'
+import './liquid-glass.css'
 
 const icons = { clock: Clock3, memory: MemoryStick, network: Wifi, notes: StickyNote, music: Music2 }
 const tabs = ['Галерея', 'Рабочий стол', 'Настройки']
@@ -537,7 +538,7 @@ function SettingsView() {
         </div>
         <div className="group">
           <div className="row">
-            VITRA 0.2.22
+            VITRA 0.2.23
             {native && (
               <button
                 className="pill"
@@ -583,6 +584,7 @@ function App({ start }: { start: Config }) {
 }
 if (widgetId) document.body.classList.add('transparent')
 window.addEventListener('failure', (e) => {
+  if (document.querySelector('.music-stage')) return
   document.getElementById('issue')?.remove()
   const msg = document.createElement('button')
   msg.id = 'issue'

@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Music2, X } from 'lucide-react'
 import type { LyricsPriority } from './lyrics'
+import { LiquidGlass } from './LiquidGlass'
 import './lyrics-setup.css'
 
 // Use the silent demo's lines so the preview works before connecting a player.
@@ -19,12 +20,12 @@ export const LyricsSetup = memo(function LyricsSetup({ initial, finish }: {
     return () => node.close()
   }, [])
 
-  return <dialog ref={dialog} className="sync-setup" data-glass-skip="" data-mode={mode}
+  return <LiquidGlass as="dialog" surface="panel" ref={dialog} className="sync-setup" data-mode={mode}
     aria-labelledby="sync-title" aria-describedby="sync-hint"
     onCancel={e => { e.preventDefault(); finish(initial) }}>
     <form onSubmit={e => { e.preventDefault(); finish(mode) }}>
-      <button type="button" className="sync-close" aria-label="Закрыть без изменений"
-        onClick={() => finish(initial)}><X size={18}/></button>
+      <LiquidGlass as="button" surface="control" type="button" className="sync-close" aria-label="Закрыть без изменений"
+        onClick={() => finish(initial)}><X size={18}/></LiquidGlass>
       <div className="sync-preview" aria-hidden="true">
         <div className="sync-album">
           <div className="sync-disc"><i key={mode}/></div>
@@ -40,13 +41,14 @@ export const LyricsSetup = memo(function LyricsSetup({ initial, finish }: {
         <h2 id="sync-title">Как подсвечивать текст?</h2>
         <p id="sync-hint">Сначала поищем выбранный вариант. Если его нет, покажем другой.</p>
         <div className="sync-options" role="radiogroup" aria-label="Приоритет поиска">
+          <LiquidGlass as="i" surface="lens" aria-hidden="true"/>
           {(['words','lines'] as const).map(value => <label key={value}>
             <input type="radio" name="sync" value={value} checked={value === mode} onChange={() => select(value)}/>
             <Check size={16} strokeWidth={2.3} aria-hidden="true"/>{modes[value]}
           </label>)}
         </div>
-        <button className="sync-save" type="submit">Готово</button>
+        <LiquidGlass as="button" surface="control" className="sync-save" type="submit">Готово</LiquidGlass>
       </div>
     </form>
-  </dialog>
+  </LiquidGlass>
 })

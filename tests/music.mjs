@@ -141,6 +141,58 @@ const setTrack=(page,patch)=>page.evaluate(patch=>{
   window.track=patch && {...window.sample,...patch}
   window.dispatchEvent(new Event('focus'))
 },patch)
+
+// A blur, a broken feImage or a uniform displacement can all pass a CSS
+// property check. Compare actual pixels over a fixed pattern instead.
+async function checkGlass(page) {
+  const pane=page.locator('.service-picker')
+  const style=await page.addStyleTag({content:`
+    .music-stage {background:repeating-linear-gradient(45deg,#000 0 18px,#fff 18px 26px)!important}
+    .service-picker::backdrop {backdrop-filter:none;background:transparent}
+    .service-picker {--liquid-frost:1px!important;background:transparent!important}
+    .idle-player,.service-picker>div {visibility:hidden!important}
+  `})
+  const clip=await pane.boundingBox()
+  await page.waitForFunction(()=>document.querySelector('.service-picker feImage')?.hasAttribute('href'))
+  const bent=await page.screenshot({clip})
+  const plain=await page.addStyleTag({content:'.service-picker {--liquid-bend:initial!important}'})
+  const flat=await page.screenshot({clip})
+  await plain.evaluate(el=>el.remove())
+  await style.evaluate(el=>el.remove())
+  const delta=await page.evaluate(async images=>{
+    const canvas=document.createElement('canvas')
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})
+    async function read(data) {
+      const img=new Image()
+      img.src='data:image/png;base64,'+data
+      await img.decode()
+      canvas.width=img.width
+      canvas.height=img.height
+      ctx.drawImage(img,0,0)
+      return ctx.getImageData(0,0,img.width,img.height).data
+    }
+    const a=await read(images[0]),b=await read(images[1])
+    const {width:w,height:h}=canvas
+    let rim=0,center=0
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const edge=Math.min(x,y,w-1-x,h-1-y)
+      const i=4*(y*w+x)
+      if(Math.abs(a[i]-b[i])<24)continue
+      if(edge<24)rim++
+      if(edge>40)center++
+    }
+    return {rim,center}
+  },[bent,flat].map(data=>data.toString('base64')))
+  assert(delta.rim>1000 && delta.center<100,JSON.stringify(delta))
+  assert.equal(await pane.locator('.service-option .liquid-optics').count(),0)
+  await page.emulateMedia({contrast:'more'})
+  assert.equal(await pane.evaluate(el=>getComputedStyle(el).backdropFilter),'none')
+  await page.emulateMedia({contrast:'no-preference'})
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.service-picker')).backdropFilter.includes('url('))
+  assert.deepEqual(await pane.boundingBox(),clip)
+  console.log('PASS real edge refraction, undistorted centre and high contrast without WebGL')
+}
+
 async function checkIdle(page) {
   await page.locator('.no-session .idle-player').waitFor()
   assert.equal(await page.locator('.split,.solo,.full-lyrics,.source-name,.player-body,.sleeve,.record-label,.playback,.text-prompt,.song-text,.choose-art,.choose-sync,.offset,input[type=file],dialog').count(),0)
@@ -202,6 +254,7 @@ try {
   await chooser.press('Enter')
   await btn(setup,'Spotify').waitFor()
   assert.equal(await family(setup,'.service-picker p'),georgia)
+  await checkGlass(setup)
   await setup.keyboard.press('Escape')
   await setup.locator('.service-picker').waitFor({state:'hidden'})
   assert(await chooser.evaluate(el=>document.activeElement===el))
@@ -214,6 +267,7 @@ try {
   await launch.click()
   assert.deepEqual(await calls(setup,'open_streaming_service'),[{service:'yandex'}])
   await btn(setup,'Настройки плеера').click()
+  assert.equal(await setup.locator('#player-settings [data-liquid],#player-settings[data-liquid]').count(),0)
   await setup.getByRole('button',{name:/Стриминговый сервис/}).click()
   assert.equal(await btn(setup,'Яндекс Музыка').getAttribute('aria-pressed'),'true')
   await btn(setup,'Spotify').click()
@@ -251,8 +305,11 @@ try {
     assert.equal(await dialog.locator('.sync-example').evaluate(el=>getComputedStyle(el).fontFamily.split(',')[0]),'Rubik')
   }
   assert.equal(await dialog.evaluate(el=>el.getAnimations({subtree:true}).length),0)
+  const lens=dialog.locator('[data-liquid=lens]')
+  const left=await lens.boundingBox()
   await setup.keyboard.press('ArrowRight')
   assert(await setup.getByRole('radio',{name:'По строкам'}).isChecked())
+  assert(Math.abs((await lens.boundingBox()).x-left.x-left.width)<1)
   assert.equal((await calls(setup,'media_action')).length,0)
   await setup.keyboard.press('Enter')
   await dialog.waitFor({state:'hidden'})
@@ -363,6 +420,8 @@ try {
   await v.waitForFunction(()=>window.calls.some(c=>c.method==='change' && c.args.changes.volumeStyle==='compact'))
   await btn(v,'Регулятор громкости').click()
   assert.equal(await volume.getAttribute('aria-orientation'),'vertical')
+  assert.equal(await v.locator('.volume-pop[data-liquid=popup]').count(),1)
+  assert.equal(await v.locator('.volume-slider [data-liquid],.transport [data-liquid],.verse [data-liquid]').count(),0)
   const col=await volume.boundingBox()
   await v.mouse.click(col.x+col.width/2,col.y+col.height*.76)
   await v.waitForFunction(()=>Math.abs(window.volume.level-24)<=1)
@@ -505,6 +564,8 @@ try {
   await m.getByText('По словам',{exact:true}).waitFor()
   assert.equal(manualRequests[0].searchParams.get('q'),'VITRA На краю лета')
   assert.equal(await m.locator('.picker-results button').count(),3)
+  assert.equal(await m.locator('.picker-results [data-liquid=option]').count(),3)
+  assert.equal(await m.locator('.lyrics-picker .liquid-optics').count(),1)
   for (const [width,height] of [[1440,900],[800,520],[390,844]]) {
     await m.setViewportSize({width,height})
     const bounds=await m.locator('.lyrics-picker').boundingBox()

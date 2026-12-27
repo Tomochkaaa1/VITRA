@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, LoaderCircle, Search, X } from 'lucide-react'
-import { GlassButton } from './components/liquid-glass/glass-button'
+import { LiquidGlass } from './LiquidGlass'
 import { fetchPlain, findRecordings, normalizeSong, readRecording, timing, type LyricsPriority, type Recording, type Song } from './lyrics'
 import type { Choice } from './SongText'
 
@@ -69,38 +69,41 @@ export function LyricsPicker({song, priority, pick, close}: {
     }
   }
 
-  return <dialog className="lyrics-picker" ref={dialog} aria-labelledby="finder-title" onCancel={close}
+  return <LiquidGlass as="dialog" surface="panel" className="lyrics-picker" ref={dialog} aria-labelledby="finder-title" onCancel={close}
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="picker-body">
       <div className="picker-head">
         <h2 id="finder-title">Найти текст</h2>
-        <button aria-label="Закрыть поиск" onClick={close}><X size={19}/></button>
+        <LiquidGlass as="button" surface="control" aria-label="Закрыть поиск" onClick={close}><X size={19}/></LiquidGlass>
       </div>
       <form className="picker-form" onSubmit={e => { e.preventDefault(); void run('find') }}>
         <label>Песня<input value={title} placeholder="Abracadabra" spellCheck={false} autoComplete="off"
           maxLength={300} onChange={e => { edit(); setTitle(e.target.value) }}/></label>
         <label>Исполнитель<input value={artist} placeholder="Lady Gaga" spellCheck={false} autoComplete="off"
           maxLength={300} onChange={e => { edit(); setArtist(e.target.value) }}/></label>
-        <GlassButton type="submit" icon={<Search/>} iconPosition="start" disabled={!!busy || !canSearch}>Найти</GlassButton>
+        <LiquidGlass as="button" surface="control" type="submit" disabled={!!busy || !canSearch}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-full border px-5 text-sm">
+          <Search size={16}/>Найти
+        </LiquidGlass>
       </form>
-      <div className="picker-status" role="status">
+      <LiquidGlass as="div" surface="control" className="picker-status" role="status" data-active={!!(busy || message)}>
         {busy && <LoaderCircle size={16} className="spin"/>}
         {busy || message || (matches.length ? 'Выберите версию из LRCLIB' : 'Поиск в LRCLIB по названию песни или исполнителю.')}
-      </div>
+      </LiquidGlass>
       {!!matches.length && <div className="picker-results" aria-label="Версии песни">
-        {matches.map((r,i) => <button key={r.id || i} disabled={!!busy} onClick={() => void run(r)}>
+        {matches.map((r,i) => <LiquidGlass as="button" surface="option" key={r.id || i} disabled={!!busy} onClick={() => void run(r)}>
           <span className="result-name"><strong title={r.trackName}>{r.trackName}</strong>
             <small>{[r.artistName,r.albumName].filter(Boolean).join(' · ')}</small></span>
           <span className="result-sync" data-level={timing(r)}>{kind[timing(r)]}</span>
           <span className="result-length">{clock(r.duration)}</span>
           <ChevronRight size={17} aria-hidden="true"/>
-        </button>)}
+        </LiquidGlass>)}
       </div>}
       <div className="picker-alternate">
         <span>Без синхронизации</span>
-        <button disabled={!!busy || !canGetText} title="Укажите песню и исполнителя для запроса на lyrics.ovh"
-          onClick={() => void run('plain')}>Текст с lyrics.ovh <ChevronRight size={16}/></button>
+        <LiquidGlass as="button" surface="control" disabled={!!busy || !canGetText} title="Укажите песню и исполнителя для запроса на lyrics.ovh"
+          onClick={() => void run('plain')}>Текст с lyrics.ovh <ChevronRight size={16}/></LiquidGlass>
       </div>
     </div>
-  </dialog>
+  </LiquidGlass>
 }

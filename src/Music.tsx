@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
   Repeat, Repeat1, Shuffle, Search, X, Music2, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
 import { IdlePlayer, ServicePicker, services } from './Streaming'
-import { GlassButton } from './components/liquid-glass/glass-button'
-import { GlassButtonGroup, GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
+import { LiquidGlass } from './LiquidGlass'
+import { GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
 import { GlassCard } from './components/liquid-glass/glass-card'
 import { followGlass } from './components/liquid-glass/glass-layer'
 import '@fontsource/rubik/400.css'
@@ -22,6 +23,19 @@ import { useLyricsView } from './useLyricsView'
 import { Volume } from './Volume'
 
 export { openPlayer }
+
+function PlayerNotice() {
+  const [message, show] = useState('')
+  useLayoutEffect(() => {
+    const failure = (event: Event) => show((event as CustomEvent).detail + '  ×')
+    window.addEventListener('failure', failure)
+    return () => window.removeEventListener('failure', failure)
+  }, [])
+  return message ? createPortal(
+    <LiquidGlass as="button" surface="action" id="issue" role="alert" onClick={() => show('')}>{message}</LiquidGlass>,
+    document.body
+  ) : null
+}
 
 type Panel = typeof defaultPlayerGlass
 
@@ -109,9 +123,11 @@ function Position({player, compact = false, inert = false}: {player: Playback; c
     if (enabled) void act('seek', to)
   }
   const pointer = preview ?? hover
+  const tip = pointer !== null && enabled && {
+    'aria-hidden': true, style:{left:'clamp(28px,' + pointer/duration*100 + '%,100% - 28px)'}, children:ms(pointer),
+  }
   return <div className={compact ? 'mini-progress' : 'position'} style={progress(at, duration)}>
-    {pointer !== null && enabled &&
-      <output aria-hidden="true" style={{left:'clamp(28px,' + pointer/duration*100 + '%,100% - 28px)'}}>{ms(pointer)}</output>}
+    {tip && (compact ? <output {...tip}/> : <LiquidGlass as="output" surface="popup" {...tip}/>)}
     <input type="range" min={0} step={0.1} max={duration || 1} aria-label="Позиция трека" aria-valuetext={ms(at)}
       value={at} disabled={!enabled} onPointerDown={e => {
         if (!enabled || e.button !== 0 || !e.isPrimary) return
@@ -195,11 +211,11 @@ function ArtworkDialog({player, close, online, update}: {
     try { await save(data) }
     catch (e) { warn((e as Error).message) }
   }
-  return <dialog ref={box} className="lyrics-picker artwork-dialog" aria-label="Обложка трека"
+  return <LiquidGlass as="dialog" surface="panel" ref={box} className="lyrics-picker artwork-dialog" aria-label="Обложка трека"
     onCancel={e => {e.preventDefault(); close()}} onClick={e => {if (e.target === box.current) close()}}>
     <div className="picker-body">
       <div className="picker-head"><h2>Обложка трека</h2>
-        <button aria-label="Закрыть обложку" onClick={close}><X size={18}/></button>
+        <LiquidGlass as="button" surface="control" aria-label="Закрыть обложку" onClick={close}><X size={18}/></LiquidGlass>
       </div>
       <div className="art-details">
         <img src={cover} alt=""/>
@@ -210,17 +226,17 @@ function ArtworkDialog({player, close, online, update}: {
       {art?.origin !== 'Свой файл' && <div>
         <Toggle label="Крупные обложки из сети" on={online} change={onlineArt => update('music',{onlineArt})}/>
         <p>Для поиска обложек до 1200 × 1200 VITRA отправляет название трека и исполнителя в iTunes и при необходимости в Deezer. Выбор сохранится для следующих треков.</p>
-        {player.message && <p role="status">{player.message}</p>}
+        {player.message && <LiquidGlass as="p" surface="control" role="status" data-active>{player.message}</LiquidGlass>}
       </div>}
       <div className="art-file">
         <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Файл обложки"
           onChange={e => {const item = e.target.files?.[0]; if (item) void replace(item); e.target.value = ''}}/>
-        <button onClick={() => file.current?.click()}><FileUp size={18}/>Выбрать файл</button>
-        {art?.origin === 'Свой файл' && <button onClick={() => void replace(null)}><RotateCcw size={17}/>Сбросить</button>}
+        <LiquidGlass as="button" surface="control" onClick={() => file.current?.click()}><FileUp size={18}/>Выбрать файл</LiquidGlass>
+        {art?.origin === 'Свой файл' && <LiquidGlass as="button" surface="control" onClick={() => void replace(null)}><RotateCcw size={17}/>Сбросить</LiquidGlass>}
       </div>
-      <p role="status">{warning || 'JPG, PNG или WebP до 12 МБ. Файл сохранится на этом компьютере для текущего трека.'}</p>
+      <LiquidGlass as="p" surface="control" role="status" data-active={!!warning}>{warning || 'JPG, PNG или WebP до 12 МБ. Файл сохранится на этом компьютере для текущего трека.'}</LiquidGlass>
     </div>
-  </dialog>
+  </LiquidGlass>
 }
 
 function Keyboard({player, close, menu, hide, full, toggle}: {
@@ -310,6 +326,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   return <div ref={stage} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
       (media && full ? ' full-lyrics' : '')}
     style={{'--art-color':tone.color, '--player-font':playerFont(config.music.font)} as CSSProperties}>
+    <PlayerNotice/>
     <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
       full={full} toggle={toggleLyrics}/>
     {choosing && <ServicePicker selected={service} close={() => chooseService(false)}
@@ -350,9 +367,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
         <span>{appName(media.source)}</span>
       </div>}
       <div className="player-actions">
-        {example && <button className="leave-example" onClick={() => showExample(false)}>Выйти из примера</button>}
+        {example && <LiquidGlass as="button" surface="action" className="leave-example" onClick={() => showExample(false)}>Выйти из примера</LiquidGlass>}
         <div ref={button} className="menu-anchor">
-          <GlassButtonGroup aria-label="Текст и настройки" material="clear" tint={.48} className="lyrics-tools">
+          <LiquidGlass as="toolbar" aria-label="Текст и настройки" material="clear" tint={.48} className="lyrics-tools">
             <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
               disabled={!media || !canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
               title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
@@ -367,7 +384,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => more(!menu)}>
               <Ellipsis/>
             </GlassButtonGroupItem>
-          </GlassButtonGroup>
+          </LiquidGlass>
           {menu === 'glass' && <SurfaceSettings title="Стекло панели" reset={() => setGlass(defaultPlayerGlass)} close={closeMenu} back={backToMenu}>
             <Slider label="Прозрачность" value={glass.transparency} change={transparency => setGlass({transparency})}/>
             <Slider label="Размытие" value={glass.blur} max={40} unit=" px" change={blur => setGlass({blur})}/>
@@ -431,7 +448,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
           </section>}
         </div>
-        <GlassButton className="exit-fullscreen w-10 !px-0" icon={<Minimize/>} tint={.48} pull={false}
+        <LiquidGlass as="trigger" className="exit-fullscreen w-10 !px-0" icon={<Minimize/>} tint={.48} pull={false}
           aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" onClick={close}/>
       </div>
     </div>
@@ -440,8 +457,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
         <div className="sleeve" aria-hidden={full}>
           <img src={cover} key={cover} draggable={false} alt={media.album ? 'Обложка «' + media.album + '»' : ''}/>
           {!full && player.canSave && !config.music.onlineArt && art?.origin === 'Windows' && art.side < 600 &&
-            <button type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
-              onClick={() => editArt(player.identity)}>Найти HD</button>}
+            <LiquidGlass as="button" surface="action" type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
+              onClick={() => editArt(player.identity)}>Найти HD</LiquidGlass>}
         </div>
         <div className="record-data"
           style={{'--panel-shine':glass.intensity/100, '--panel-tint':1-glass.transparency/100,

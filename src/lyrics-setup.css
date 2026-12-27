@@ -18,9 +18,10 @@
   background:
     radial-gradient(ellipse 56% 30% at 38% 14%,var(--olive),transparent),
     radial-gradient(ellipse 76% 46% at 60% 7%,var(--clover),transparent),
-    linear-gradient(155deg,var(--moss),var(--forest) 54%,#121510);
+    linear-gradient(155deg,color-mix(in srgb,var(--moss) 81%,transparent),
+      color-mix(in srgb,var(--forest) 86%,transparent) 54%,#121510e0);
 }
-.sync-setup::backdrop { background:#0c0d0b66; backdrop-filter:blur(16px) brightness(.77) saturate(.62) }
+.sync-setup::backdrop { background:#0c0d0b66; backdrop-filter:blur(8px) brightness(.77) saturate(.62) }
 .sync-setup form { padding:clamp(16px,5vw,30px) }
 .sync-setup[open] { animation:sync-enter .36s cubic-bezier(.15,.83,.3,1) }
 .sync-close {
@@ -95,11 +96,11 @@
   padding:4px; background:#f2f3ea0b; border-radius:28px; margin-bottom:16px;
   box-shadow:inset 0 0 0 1px #f2f3ea0c;
 }
-.sync-options::before {
-  content:""; position:absolute; z-index:-1; inset:4px 50% 4px 4px; border-radius:24px;
-  background:var(--clover); transition:transform .34s cubic-bezier(.2,.86,.27,1.04);
+.sync-options [data-liquid=lens] {
+  position:absolute; z-index:-1; inset:4px 50% 4px 4px; border-radius:24px;
+  background:color-mix(in srgb,var(--clover) 84%,transparent); transition:transform .34s cubic-bezier(.2,.86,.27,1.04);
 }
-[data-mode=lines] .sync-options::before { transform:translateX(100%) }
+[data-mode=lines] [data-liquid=lens] { transform:translateX(100%) }
 .sync-options label {
   cursor:pointer; position:relative; display:flex; align-items:center; justify-content:center;
   color:#f2f3eabc; min-height:40px; font-size:.94rem; border-radius:24px; padding:5px;
@@ -107,7 +108,7 @@
 .sync-options input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
 .sync-options label:has(:focus-visible) { outline:1.5px solid var(--sage); outline-offset:2px }
 .sync-options label:hover,.sync-options label:has(:checked) { color:var(--ivory) }
-.sync-options svg { width:0; opacity:0; transition:width .25s,opacity .2s,margin .25s; color:var(--sage) }
+.sync-options label svg { width:0; opacity:0; transition:width .25s,opacity .2s,margin .25s; color:var(--sage) }
 .sync-options :checked + svg { margin-right:7px; width:16px; opacity:1 }
 .sync-save {
   display:block; width:100%; min-height:46px; border-radius:24px; font-size:1rem;
@@ -149,11 +150,13 @@
   .sync-options :checked + svg { width:14px; margin-right:4px }
 }
 @media (prefers-reduced-motion:reduce) {
-  .sync-setup[open],.sync-setup *, .sync-options::before { animation:none!important; transition:none!important }
+  .sync-setup[open],.sync-setup * { animation:none!important; transition:none!important }
   .sync-setup button:active,.sync-options label:active { transform:none }
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
   .sync-setup::backdrop { backdrop-filter:none; background:#0c0d0be6 }
+  .sync-setup { background:var(--forest) }
+  .sync-options [data-liquid=lens] { background:var(--clover) }
   .sync-options { background:var(--forest) }
   .sync-setup p,.sync-close,.sync-options label { color:var(--ivory) }
 }

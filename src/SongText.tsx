@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
 import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
-import { GlassButton } from './components/liquid-glass/glass-button'
+import { LiquidGlass } from './LiquidGlass'
 import { fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet } from './lyrics'
 import { sampleLyrics, type Playback } from './media'
 import { report } from './model'
@@ -141,12 +141,12 @@ export function TextPrompt({ lyrics, enable, load, find }: {
       : status === 'none' ? 'Попробуйте другое название или выберите запись вручную.'
       : status === 'instrumental' ? 'В LRCLIB трек отмечен как инструментальный.' : '')}</p>
     <div>
-      {status === 'off' && <GlassButton onClick={enable} size="lg">Включить поиск</GlassButton>}
+      {status === 'off' && <LiquidGlass as="trigger" onClick={enable} size="lg">Включить поиск</LiquidGlass>}
       {(status === 'error' || status === 'none') &&
-        <GlassButton onClick={lyrics.reload} icon={<RotateCcw/>}>Повторить</GlassButton>}
-      <button className="import-link" onClick={find}><Search/>Найти вручную</button>
+        <LiquidGlass as="trigger" onClick={lyrics.reload} icon={<RotateCcw/>}>Повторить</LiquidGlass>}
+      <LiquidGlass as="button" surface="action" className="import-link" onClick={find}><Search/>Найти вручную</LiquidGlass>
       {status !== 'loading' &&
-        <button className="import-link" onClick={load}><FileUp/>Открыть файл</button>}
+        <LiquidGlass as="button" surface="action" className="import-link" onClick={load}><FileUp/>Открыть файл</LiquidGlass>}
     </div>
   </section>
 }
@@ -225,8 +225,8 @@ export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Pla
       }}>
       <Lines sheet={sheet} active={active} word={word} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}/>
     </div>
-    {browsing && <button className="follow" onClick={() => browse(false)}>
-      <ArrowDownToLine size={17}/>К текущей строке</button>}
-    {!auto && <small>{sheet.timed ? 'Источник не передаёт позицию трека' : 'Текст без синхронизации'}</small>}
+    {browsing && <LiquidGlass as="button" surface="action" className="follow" onClick={() => browse(false)}>
+      <ArrowDownToLine size={17}/>К текущей строке</LiquidGlass>}
+    {!auto && <LiquidGlass as="small" surface="notice">{sheet.timed ? 'Источник не передаёт позицию трека' : 'Текст без синхронизации'}</LiquidGlass>}
   </section>
 }

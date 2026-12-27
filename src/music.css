@@ -176,7 +176,7 @@
   margin:auto; width:min(390px,92vw); max-height:90dvh; overflow:auto; border-radius:26px;
   background:#191d16f5; color:#f2f3ea; border:1px solid #f2f3ea2b; box-shadow:0 24px 80px #0c0d0b66;
 }
-.service-picker::backdrop { background:#0c0d0b70; backdrop-filter:blur(12px) }
+.service-picker::backdrop { background:#0c0d0b70; backdrop-filter:blur(6px) }
 .service-picker > div { padding:18px }
 .service-picker .row { justify-content:space-between; margin:0 0 12px 8px; font-size:18px; letter-spacing:-.03em }
 .service-picker .row button { padding:9px; border-radius:50%; background:#f2f3ea12 }
@@ -413,10 +413,9 @@
   box-shadow:0 24px 90px -16px #0e051593; border:1px solid #ffffff3b;
 }
 .lyrics-picker[open] { animation:music-in .22s ease-out }
-.lyrics-picker::backdrop { background:#0e081739; backdrop-filter:blur(13px) brightness(.77) }
+.lyrics-picker::backdrop { background:#0e081739; backdrop-filter:blur(7px) brightness(.77) }
 .picker-body {
   display:flex; flex-direction:column; max-height: min(91vh,730px); overflow:auto;
-  background:linear-gradient(145deg,#ffffff12,#f4c2ed06 62%),#1d1223c9;
   padding:clamp(16px,3vw,26px); gap:19px;
 }
 .picker-head,.picker-alternate { display:flex; align-items:center; justify-content:space-between; gap:8px }
@@ -424,7 +423,7 @@
 .picker-head button { display:grid; place-items:center; width:34px; height:34px; background:#fff1; border-radius:50% }
 .picker-head button:hover { background:#fff3 }
 .artwork-dialog { width:min(420px,92vw) }
-.artwork-dialog .picker-body { gap:18px; background:#221b27f5 }
+.artwork-dialog .picker-body { gap:18px }
 .artwork-dialog .picker-head h2 { font-size:22px }
 .artwork-dialog p { margin-top:7px; color:#ffffffc7; font-size:13px; line-height:1.45 }
 .artwork-dialog .art-file + p { margin-top:-10px }

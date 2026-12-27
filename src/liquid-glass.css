@@ -1,0 +1,133 @@
+/* Only surfaces explicitly mounted by the music player's LiquidGlass.
+   The host keeps its original box, native focus outline and foreground. */
+:where([data-liquid=control], [data-liquid=action], [data-liquid=option], [data-liquid=notice]) {
+  position:relative;
+}
+[data-liquid] {
+  --liquid-edge:#fff;
+  --liquid-strength:.58;
+  --liquid-bend:initial;
+  --liquid-frost:5px;
+  --liquid-inset:0px;
+  isolation:isolate;
+}
+:is(.service-picker, .sync-setup, .idle-player) [data-liquid],
+:is(.service-picker, .sync-setup)[data-liquid] { --liquid-edge:#f2f3ea }
+.liquid-optics {
+  position:absolute; inset:0; z-index:-1; pointer-events:none;
+  border-radius:inherit; overflow:clip;
+}
+.liquid-optics > svg { position:absolute; width:0!important; height:0!important; visibility:hidden }
+
+/* Warp only the live backdrop, never the text or the control's hit area.
+   No per-row filter on lists. WebGL triggers already have their own lens. */
+[data-liquid]:has(> .liquid-optics) {
+  backdrop-filter:blur(var(--liquid-frost)) var(--liquid-tone,) var(--liquid-bend,);
+}
+[data-liquid=panel] { --liquid-strength:.85; --liquid-frost:9px }
+[data-liquid=popup] { --liquid-strength:.76; --liquid-frost:8px }
+[data-liquid=lens] { --liquid-strength:.88; --liquid-frost:1px; pointer-events:none }
+[data-liquid=option] { --liquid-strength:0 }
+
+/* A fine bright edge and a broader internal reflection share one light
+   direction. Both sit behind the content and fade independently of it. */
+[data-liquid]::before, [data-liquid]::after {
+  content:""; position:absolute; inset:var(--liquid-inset); z-index:-1;
+  border-radius:inherit; pointer-events:none;
+  transition:opacity .2s ease-out, box-shadow .22s ease-out;
+}
+[data-liquid]::before {
+  padding:1px; opacity:var(--liquid-strength);
+  background:
+    linear-gradient(147deg, var(--liquid-edge) -4%, transparent 32% 67%, var(--liquid-edge) 108%),
+    linear-gradient(26deg, transparent 6%, #ffffff32 44%, transparent 82%);
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  mask-composite:exclude;
+}
+[data-liquid]::after {
+  opacity:var(--liquid-strength);
+  background:linear-gradient(166deg,#ffffff10,transparent 36% 71%,#ffffff07);
+  box-shadow:inset 0 1px 3px #ffffff28,inset 0 -2px 6px #ffffff0f,
+    inset 0 -1px 2px #0c0d0b38,0 3px 9px -5px #0c0d0b55;
+}
+[data-liquid=panel]::after {
+  background:linear-gradient(150deg,#ffffff0d,transparent 27% 68%,#ffffff06);
+  box-shadow:inset 0 1px 4px #ffffff25,inset 0 -2px 8px #ffffff0a,inset 0 -1px 2px #0c0d0b4d;
+}
+[data-liquid=trigger]::before, [data-liquid=toolbar]::before { opacity:.36 }
+[data-liquid=trigger]::after, [data-liquid=toolbar]::after { opacity:.18 }
+
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  :is(button,dialog,div) > .liquid-optics::after {
+    content:""; position:absolute; left:-138px; top:-90px; width:276px; height:180px;
+    background:radial-gradient(closest-side,#ffffff20,transparent);
+    translate:var(--light-position,50% 50%);
+    opacity:0; transition:opacity .2s ease-out;
+  }
+  [data-liquid]:hover > .liquid-optics::after { opacity:.64 }
+  [data-liquid=panel]:hover > .liquid-optics::after { opacity:.36 }
+  [data-liquid]:active > .liquid-optics::after { opacity:1 }
+}
+@media (hover:hover) {
+  button[data-liquid]:enabled:hover { --liquid-strength:.84 }
+}
+[data-liquid=option]:is(:focus-visible,[aria-pressed=true]) { --liquid-strength:.7 }
+[data-liquid]:is(button:enabled:active, [data-liquid=popup]:active)::after {
+  opacity:1;
+  box-shadow:inset 0 2px 5px #0c0d0b36,inset 0 -1px 3px #ffffff38;
+}
+
+/* The old fills remain the source of each surface's tint. */
+.service-picker[data-liquid] { background:#191d16c7 }
+/* Keep the forest tint even over very saturated cover art. */
+.music-stage:not(.no-session) .service-picker { --liquid-tone:saturate(.22) }
+.service-picker[open] { animation:music-in .22s ease-out }
+.lyrics-picker[data-liquid] { background:linear-gradient(145deg,#ffffff12,#f4c2ed06 62%),#1d1223ba }
+.artwork-dialog[data-liquid] { background:#221b27c9 }
+.picker-form button[data-liquid] { border-color:#ffffff20; background:#0e071862 }
+.picker-form input {
+  box-shadow:inset 0 2px 5px #0e07183b,inset 0 -1px 1px #ffffff16;
+  transition:border-color .18s,box-shadow .18s;
+}
+.picker-form input:focus { box-shadow:inset 0 1px 3px #0e07183b,0 0 0 2px #ffebf31a }
+.picker-alternate button[data-liquid] { --liquid-inset:-3px -7px; border-radius:16px }
+.sync-options {
+  box-shadow:inset 0 1px 4px #0c0d0b66,inset 0 -1px 1px #f2f3ea22,0 0 0 1px #f2f3ea10;
+}
+.sync-options label { transition:background .18s,color .18s,transform .15s }
+.sync-options label:hover { background:#f2f3ea0b }
+.sync-options:has(:active) [data-liquid=lens]::after { box-shadow:inset 0 1px 7px #f2f3ea70 }
+.sync-save[data-liquid] { background:#b8bc83f0; --liquid-strength:.82 }
+.volume-pop[data-liquid] { background-color:#21131d9e }
+.position output[data-liquid] { background:#19141dbd; --liquid-frost:4px }
+.find-hd[data-liquid] { background:#16121db5 }
+.find-hd[data-liquid]:hover { background:#31273bd9 }
+.follow[data-liquid] { background:#251725ad }
+.import-link[data-liquid],.leave-example[data-liquid] {
+  border-radius:24px; background:#ffffff0b; --liquid-strength:.35;
+}
+.leave-example[data-liquid] { --liquid-inset:-7px -9px }
+[data-liquid=notice], [data-liquid=control][role=status] {
+  --liquid-inset:-4px -8px; border-radius:12px; --liquid-strength:.36;
+}
+[data-liquid=control][role=status]:not([data-active=true]) { --liquid-strength:0 }
+[data-liquid=notice]::after,[data-liquid=control][role=status]::after { background-color:#ffffff10 }
+#issue[data-liquid] { background:#472638c9; --liquid-edge:#ffbcda }
+
+@media (prefers-reduced-motion:reduce) {
+  [data-liquid]::before,[data-liquid]::after { transition:none }
+  #issue[data-liquid] { transition:none }
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  [data-liquid]::before,[data-liquid]::after,.liquid-optics { display:none }
+  [data-liquid],dialog[data-liquid]::backdrop { backdrop-filter:none!important }
+  [data-liquid=action],[data-liquid=notice],.position output[data-liquid],.lyrics-picker[data-liquid] { background:#201923 }
+  .idle-player [data-liquid=notice] { background:#191d16 }
+  .sync-save[data-liquid] { background:var(--sage) }
+  .volume-pop[data-liquid] { background:#292330 }
+  #issue[data-liquid] { background:#472638 }
+  .music-stage [data-liquid]:is([data-liquid=trigger],[data-liquid=toolbar])[data-glass-host] {
+    background:var(--glass-tint,#201923)!important; border-color:currentColor!important;
+  }
+  [data-liquid] > canvas { display:none }
+}

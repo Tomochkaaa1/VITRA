@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { appName } from './media'
+import { LiquidGlass } from './LiquidGlass'
 
 type Level = { level: number; muted: boolean }
 type Mode = 'simple' | 'compact' | 'lyrics'
@@ -180,12 +181,12 @@ export function Volume({mode, source, demo}: {mode: Mode; source: string; demo: 
     {simple ? <>{muteKey}{range}<Speaker level={audible} side="max"/></> : <>
       <button ref={trigger} type="button" className="volume-button" aria-label="Регулятор громкости"
         aria-expanded={open} onClick={() => expand(!open)}><Speaker level={audible}/></button>
-      {open && <div className="volume-pop" role="group" aria-label="Громкость">
+      {open && <LiquidGlass as="div" surface="popup" className="volume-pop" role="group" aria-label="Громкость">
         {value ? <>
           {vertical ? <Speaker level={audible}/> : muteKey}
           {range}<span>{level}%</span>
         </> : <span>Громкость недоступна</span>}
-      </div>}
+      </LiquidGlass>}
     </>}
   </div>
 }
