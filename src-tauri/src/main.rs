@@ -382,6 +382,7 @@ fn main() {
                         music.entry("font").or_insert(json!("Rubik"));
                         music.entry("onlineArt").or_insert(json!(false));
                         music.entry("lyricsPriority").or_insert(Value::Null);
+                        music.entry("lyricsTranslation").or_insert(json!("off"));
                         music.entry("streamingService").or_insert(Value::Null);
                         music.entry("onboarding").or_insert(json!("welcome"));
                         // The webview merges missing panel settings with its current defaults.

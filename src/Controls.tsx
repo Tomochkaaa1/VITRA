@@ -111,7 +111,7 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
           aria-label="Сбросить оформление"
           onClick={() => {
             const { enabled, monitor, centerX, x, y, w, h, file, onlineLyrics, onlineArt, playerGlass, playerIsland, volumeStyle,
-              onboarding, streamingService, lyricsPriority, ...appearance } = original
+              onboarding, streamingService, lyricsPriority, lyricsTranslation, ...appearance } = original
             if (prism)
               edit({
                 prismBlur: original.prismBlur,

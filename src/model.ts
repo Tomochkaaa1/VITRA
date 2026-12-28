@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useMemo, useState } from 'react'
 import type { LyricsPriority } from './lyrics'
+import type { TranslationLanguage } from './translations'
 
 export const native = isTauri()
 export const ids = ['clock', 'memory', 'network', 'notes', 'music'] as const
@@ -39,6 +40,7 @@ export type Widget = Box & {
   streamingService?: string | null
   onboarding?: MusicStep
   lyricsPriority?: LyricsPriority | null
+  lyricsTranslation?: TranslationLanguage
   onlineArt?: boolean
   playerGlass?: typeof defaultPlayerGlass
   playerIsland?: typeof defaultPlayerIsland
@@ -86,7 +88,8 @@ export const defaults = (id: Id): Widget => ({
     network: { x: 80, y: 490, w: 300, h: 164 },
     notes: { x: 530, y: 70, w: 300, h: 260 },
     music: { x: 26, y: 456, w: 364, h: 148, enabled: native, transparency: 40, blur: 22, glass: 78,
-      onlineLyrics: false, lyricsPriority: null, streamingService: null, onlineArt: false, playerGlass: defaultPlayerGlass, playerIsland: defaultPlayerIsland,
+      onlineLyrics: false, lyricsPriority: null, lyricsTranslation: 'off' as const, streamingService: null,
+      onlineArt: false, playerGlass: defaultPlayerGlass, playerIsland: defaultPlayerIsland,
       volumeStyle: 'simple' as const, onboarding: 'welcome' as const },
   }[id],
 })

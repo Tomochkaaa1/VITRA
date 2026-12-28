@@ -88,6 +88,7 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
         if(method==='plugin:event|listen')return listeners[args.event]=args.handler
         if(method==='load'){
           args.defaults.music.lyricsPriority=localStorage.getItem('mockPriority') || priority
+          args.defaults.music.lyricsTranslation=localStorage.getItem('mockTranslation') || args.defaults.music.lyricsTranslation
           args.defaults.music.streamingService=localStorage.getItem('mockService')
           if (!firstRun) args.defaults.music.onboarding='done'
           else Object.assign(args.defaults.music,JSON.parse(localStorage.getItem('mockMusic') || '{}'))
@@ -96,6 +97,7 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
         if(firstRun && method==='change' && args.id==='music')localStorage.setItem('mockMusic',
           JSON.stringify({...JSON.parse(localStorage.getItem('mockMusic') || '{}'),...args.changes}))
         if(method==='change' && args.changes.lyricsPriority)localStorage.setItem('mockPriority',args.changes.lyricsPriority)
+        if(method==='change' && args.changes.lyricsTranslation)localStorage.setItem('mockTranslation',args.changes.lyricsTranslation)
         if(method==='change' && args.changes.streamingService)localStorage.setItem('mockService',args.changes.streamingService)
         if(method==='open_streaming_service' && window.launchError)throw Error('Service unavailable')
         if(method==='media_state'){
@@ -227,6 +229,96 @@ async function checkIdle(page) {
     assert.equal(await btn(page,name).count(),0)
   assert.doesNotMatch(await page.locator('.music-stage').innerText(),/Текст не найден|Текст недоступен|Ищем текст|Без слов|не передало название/)
 }
+async function checkTranslations() {
+  const p=await surface('player',1280,800,true,'words')
+  const sent=[]
+  let release
+  const pending=new Promise(resolve=>{release=resolve})
+  const translations={'Blue umbrella':'Синий зонт','Open the box':'Открой коробку','Вода':'Water','Свет':'Light'}
+  await p.route('https://translate.googleapis.com/**',async route=>{
+    const params=new URL(route.request().url()).searchParams
+    const lines=new URLSearchParams(route.request().postData()).getAll('q')
+    sent.push([params.get('tl'),lines])
+    await pending
+    const json=lines.map(line=>params.get('sl')==='ru' ? translations[line] : [translations[line],'en'])
+    await route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json})
+  })
+  const select=async name=>{
+    await btn(p,'Настройки плеера').click()
+    await btn(p,name).click()
+    await p.keyboard.press('Escape')
+  }
+  const load=text=>p.getByLabel('Файл с текстом').setInputFiles({name:'mixed.lrc',mimeType:'text/plain',buffer:Buffer.from(text)})
+  const translated=p.locator('.line-translation')
+  const current=p.locator('.song-line.current')
+  const row=p.locator('.song-line')
+  await load('[00:02]Вода\n[00:10]Blue umbrella\n[00:19]\n[00:25]<00:25>Open <00:27>the box\n[00:31]Свет\n[00:39]Blue umbrella')
+  await current.locator('.singing').waitFor()
+  await p.evaluate(()=>document.fonts.ready)
+  const size=el=>el.evaluate(n=>n.offsetHeight)
+  const style=()=>current.locator('.line-content').evaluate(el=>{
+    const s=getComputedStyle(el)
+    return [s.fontFamily,s.fontWeight,s.fontSize,s.lineHeight,s.color,s.letterSpacing]
+  })
+  const base=await style(), same=await size(row.first()), original=await size(current)
+  assert.equal(await translated.count(),0)
+  assert.equal(sent.length,0)
+  const request=p.waitForRequest('https://translate.googleapis.com/**')
+  await select('Русский')
+  await request
+  await setTrack(p,{position:28})
+  await p.waitForFunction(()=>document.querySelector('.singing')?.textContent==='the box')
+  assert.equal(await translated.count(),0)
+  release()
+  await current.locator('.line-translation').waitFor()
+  assert.deepEqual(sent,[['ru',['Blue umbrella','Open the box']]])
+  assert.deepEqual(await translated.allTextContents(),['(Синий зонт)','(Открой коробку)','(Синий зонт)'])
+  assert.deepEqual(await style(),base)
+  assert.equal(await size(row.first()),same)
+  assert.equal(await row.nth(2).locator('.line-translation').count(),0)
+  assert(await current.locator('.line-translation').evaluate(el=>{
+    const s=getComputedStyle(el), parent=getComputedStyle(el.parentElement)
+    return el.lang==='ru' && s.display==='block' && s.color!==parent.color &&
+      parseFloat(s.fontSize)<parseFloat(parent.fontSize) &&
+      el.getBoundingClientRect().top>=el.previousElementSibling.getBoundingClientRect().bottom
+  }))
+  const centered=()=>p.locator('.verse').evaluate(el=>{
+    const row=el.querySelector('.current')
+    const fraction=el.closest('.full-lyrics') ? .5 : .46
+    return Math.abs(row.offsetTop+row.offsetHeight/2-el.scrollTop-el.clientHeight*fraction)<2
+  })
+  assert(await centered())
+  await btn(p,'Фулл текст').click()
+  assert(await centered())
+  await translated.last().click()
+  assert.equal((await calls(p,'media_action')).at(-1).at,39)
+  assert.equal(await current.locator('.line-translation').textContent(),'(Синий зонт)')
+  await select('Английский')
+  await p.locator('.line-translation[lang=en]').first().waitFor()
+  assert.deepEqual(sent[1],['en',['Свет','Вода']])
+  assert.deepEqual(await translated.allTextContents(),['(Water)','(Light)'])
+  assert.equal(await current.locator('.line-translation').count(),0)
+  await p.waitForFunction(()=>localStorage.getItem('mockTranslation')==='en')
+  await p.reload()
+  await translated.first().waitFor()
+  assert.deepEqual(await translated.allTextContents(),['(Water)','(Light)'])
+  await select('Русский')
+  await current.locator('.line-translation').waitFor()
+  assert.equal(sent.length,2)
+  await select('Выключен')
+  assert.equal(await translated.count(),0)
+  assert.equal(await size(current),original)
+  await load('[00:23]Open the box\n[00:23]Свет\n[00:32]Вода')
+  await select('Русский')
+  await current.locator('.line-translation').waitFor()
+  assert.deepEqual(await current.locator('.simultaneous-line').allTextContents(),['Open the box(Открой коробку)','Свет'])
+  await load('Blue umbrella\nВода')
+  await p.locator('.plain .line-translation').waitFor()
+  assert.equal(sent.length,2)
+  await p.close()
+  console.log('PASS translated lyrics, timing, word highlighting, appearance, seek, live switch, persistent cache and shared timestamps')
+}
+
 async function checkIntro() {
   const p=await surface('player',1366,768,true,null,true,true)
   const click=name=>btn(p,name).click()
@@ -469,6 +561,7 @@ async function checkMiniGlass(driver, webgl) {
   await page.close()
 }
 try {
+  await checkTranslations()
   await checkMiniGlass(browser,false)
   const gpu=await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']})
   try { await checkMiniGlass(gpu,true) } finally { await gpu.close() }

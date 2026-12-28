@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { translateLyrics } from '../src/translations.ts'
 import { parseLyrics, lineAt, bestMatch, lyricsfileLrc, normalizeSong, fetchLyrics,
   searchCatalog, rank, fetchPlain, findRecordings } from '../src/lyrics.ts'
 const sheet = parseLyrics('\uFEFF[ar:Тест]\n[offset:+200]\n[00:04.30][00:14.30]Волна\n[00:08.215]<00:08.215>Синий <00:09.10>свет\n[00:12,6]Город')
@@ -123,4 +124,53 @@ try {
   await assert.rejects(fetchPlain('A','Test',signal),/нет текста/)
   await assert.rejects(fetchPlain('..','Test',signal),/Укажите/)
   console.log('PASS LRCLIB v2, v1, retry, ambiguous title, rate limit, explicit lyrics.ovh')
+} finally { globalThis.fetch = realFetch }
+
+// No IndexedDB in Node. Translation should still use the in-memory cache.
+try {
+  const requests = []
+  let answer
+  globalThis.fetch = async (url,options) => {
+    const {hostname,searchParams} = new URL(url)
+    assert.equal(hostname,'translate.googleapis.com')
+    assert.equal(options.method,'POST')
+    assert.equal(options.credentials,'omit')
+    assert.equal(options.referrerPolicy,'no-referrer')
+    const lines = options.body.getAll('q')
+    requests.push({lines,source:searchParams.get('sl'),target:searchParams.get('tl')})
+    return answer(lines)
+  }
+  const controller = new AbortController()
+  const results = []
+  const run = (text,target='ru',start=0) =>
+    translateLyrics(parseLyrics(text),target,start,controller.signal,map=>results.push(map))
+  answer = () => Response.json([['Синий зонт','en'],['Привет','fr'],['Я в метро','ru'],null,['VITRA','en']])
+  await run('Blue umbrella\n[Chorus]\nBlue umbrella\nВода\n…\n123\nBonjour\nЯ в метро ABC\nNo result\nVITRA')
+  assert.deepEqual(requests,[{source:'auto',target:'ru',lines:['Blue umbrella','Bonjour','Я в метро ABC','No result','VITRA']}])
+  assert.deepEqual([...results.at(-1)],[['Blue umbrella','Синий зонт']])
+  await run('Blue umbrella\nСиний зонт')
+  assert.equal(requests.length,1)
+  assert.deepEqual([...results.at(-1)],[['Blue umbrella','Синий зонт']])
+  answer = () => Response.json(['Light','(Water)'])
+  await run('Свет\nВода\nBlue umbrella','en')
+  assert.deepEqual(requests.at(-1),{source:'ru',target:'en',lines:['Свет','Вода']})
+  assert.deepEqual([...results.at(-1)],[['Свет','Light'],['Вода','Water']])
+  const before = results.length
+  answer = () => Response.json([['Чужая строка','en']])
+  await run('First\nSecond')
+  assert.equal(results.length,before)
+  answer = () => new Response(null,{status:503})
+  await assert.rejects(run('First\nSecond'))
+  assert.equal(results.length,before)
+  answer = lines => Response.json(lines.map(text=>['Строка '+text.split(' ')[1],'en']))
+  const many = Array.from({length:51},(_,i)=>'Row '+i).join('\n')
+  await run(many,'ru',32)
+  assert.deepEqual(requests.slice(-3).map(r=>r.lines.length),[24,24,3])
+  assert.equal(requests.at(-3).lines[2],'Row 32')
+  assert.equal(results.at(-1).size,51)
+  assert.equal(results.at(-1).get('Row 0'),'Строка 0')
+  answer = () => { controller.abort(); return Response.json([['Опоздал','en']]) }
+  await run('Late')
+  assert.equal(results.length,before+3)
+  console.log('PASS translation directions, per-line language, cache, partial results, failed/misaligned batches and cancellation')
 } finally { globalThis.fetch = realFetch }

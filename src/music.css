@@ -396,6 +396,14 @@ body.transparent:has(.floating-music), body.transparent:has(.floating-music) #ro
   transition:opacity .55s, filter .5s, transform .55s cubic-bezier(.2,.8,.2,1),text-shadow .4s;
 }
 .line-content { display:block; width:fit-content; max-width:100% }
+.simultaneous-line { display:block }
+.line-translation {
+  display:block; margin-top:.22em; font-size:max(16px,.62em); font-weight:500;
+  line-height:1.28; letter-spacing:-.01em; color:#ffffffcf; text-shadow:0 1px 5px #10081c52;
+}
+@media (prefers-contrast:more) {
+  .line-translation { color:inherit; text-shadow:0 1px 4px #000 }
+}
 .song-line.current { opacity:1; text-shadow:0 .04em .42em #fff2; transform:scale(1.022) }
 .song-line.d1 { opacity:.60; filter:blur(.009em) }
 .song-line.d2 { opacity:.43; filter:blur(.025em) }
@@ -405,6 +413,7 @@ body.transparent:has(.floating-music), body.transparent:has(.floating-music) #ro
 .song-line .singing { text-shadow:0 0 .35em #ffffff70 }
 .interlude { font-size:.8em; letter-spacing:.16em }
 .verse.browsing .song-line:not(.current),.verse.plain .song-line { opacity:.75; filter:none }
+.verse.browsing,.verse.plain { overflow-anchor:auto }
 .verse button:hover,.verse button:focus-visible { opacity:1!important; filter:none!important }
 .verse.plain { padding:11vh .8vw; mask-image:linear-gradient(transparent, black 12%,black 88%,transparent) }
 .song-text small,.follow {
@@ -649,13 +658,18 @@ body.transparent:has(.floating-music), body.transparent:has(.floating-music) #ro
 @media (max-width:460px) {
   .lyrics-tools .full-lyrics-key { padding-inline:9px }
 }
-.volume-options {
+.translation-settings { margin:12px 0 6px; font-size:14px; container-type:inline-size }
+.player-options {
   display:grid; grid-template-columns:1fr 1fr; margin-top:10px; padding:3px;
   background:#08051252; border-radius:20px; box-shadow:inset 0 0 0 1px #ffffff18;
 }
-.volume-options button { min-height:34px; font-size:14px; border-radius:18px; transition:background .18s }
-.volume-options button[aria-pressed=true] { background:#ffffff31; box-shadow:inset 0 1px 1px #fff3,0 1px 4px #15061140 }
-.volume-options button:active { background:#ffffff40 }
+.player-options button { min-height:34px; font-size:14px; border-radius:18px; transition:background .18s }
+.player-options button[aria-pressed=true] { background:#ffffff31; box-shadow:inset 0 1px 1px #fff3,0 1px 4px #15061140 }
+.player-options button:active { background:#ffffff40 }
+.translation-options { grid-template-columns:1fr .9fr 1.15fr; margin-top:7px }
+@container (max-width:275px) {
+  .translation-options { grid-template-columns:1fr }
+}
 .volume-control {
   --key:clamp(38px,6vh,60px); --bar:clamp(6px,.93vh,10px);
   display:flex; align-items:center; gap:9px; color:white; position:relative;

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'rea
 import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
 import { fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet } from './lyrics'
+import { translateLyrics, type TranslationLanguage, type Translations } from './translations'
 import { sampleLyrics, type Playback } from './media'
 import { report } from './model'
 
@@ -153,26 +154,52 @@ export function TextPrompt({ lyrics, enable, load, find }: {
   </section>
 }
 
-const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump}: {
+function useTranslations(sheet: Sheet, language: TranslationLanguage, active: number) {
+  const [result, set] = useState<{sheet: Sheet; language: TranslationLanguage; lines: Translations}>()
+  useEffect(() => {
+    if (language === 'off') { set(undefined); return }
+    const controller = new AbortController()
+    // Only the initial position sets request order. Playback never restarts the work.
+    void translateLyrics(sheet, language, active, controller.signal, lines => set({sheet,language,lines}))
+      .catch(() => { /* Keep originals and any batches already received. */ })
+    return () => controller.abort()
+  }, [sheet, language])
+  return result?.sheet === sheet && result.language === language ? result.lines : undefined
+}
+
+const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump, language, translations}: {
   sheet: Sheet; active: number; word: number; browsing: boolean; canSeek: boolean; jump: (at: number) => void
+  language: TranslationLanguage; translations?: Translations
 }) {
+  function translation(text: string) {
+    const value = translations?.get(text)
+    return value && <span className="line-translation" lang={language}>({value})</span>
+  }
   return <>{sheet.lines.map((l,i) => {
     const current = i === active
     const distance = Math.min(3, Math.abs(i-active))
     const className = 'song-line ' + (current ? 'current' : 'd' + distance)
-    const content = l.text
+    const original = l.text
       ? current && l.words
         ? l.words.map((w, j) => <span className={j > word ? 'waiting' : j === word ? 'sung singing' : 'sung'} key={j}>{w.text}</span>)
         : l.text
       : <span aria-label="Проигрыш" className="interlude">•••</span>
+    // The parser groups simultaneous LRC lines into a single seekable cue.
+    const content = <span className="line-content">
+      {translations && l.text.includes('\n')
+        ? l.text.split('\n').map((text,j) => <span className="simultaneous-line" key={j}>{text}{translation(text)}</span>)
+        : <>{original}{translation(l.text)}</>}
+    </span>
     return canSeek && sheet.timed
       ? <button className={className} key={i} onClick={() => jump(l.at)} aria-current={current || undefined}
-          tabIndex={browsing || current || (i === 0 && active === -1) ? 0 : -1}><span className="line-content">{content}</span></button>
-      : <div key={i} className={className} aria-current={current || undefined}><span className="line-content">{content}</span></div>
+          tabIndex={browsing || current || (i === 0 && active === -1) ? 0 : -1}>{content}</button>
+      : <div key={i} className={className} aria-current={current || undefined}>{content}</div>
   })}</>
 })
 
-export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Playback; full: boolean }) {
+export function SongText({ lyrics, player, full, language }: {
+  lyrics: Lyrics; player: Playback; full: boolean; language: TranslationLanguage
+}) {
   const { sheet, offset } = lyrics
   const { media, now, act } = player
   const viewport = useRef<HTMLDivElement>(null)
@@ -181,6 +208,8 @@ export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Pla
   const timer = useRef(0)
   const auto = sheet.timed && !!media?.duration
   const active = auto ? lineAt(sheet.lines, now + offset) : -1
+  const translations = useTranslations(sheet, language, active)
+  const lastTranslations = useRef(translations)
   const words = sheet.lines[active]?.words
   const word = words ? lineAt(words, now + offset) : -1
   const action = useRef(act)
@@ -196,11 +225,15 @@ export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Pla
     timer.current = window.setTimeout(() => browse(false), 3500)
   }
   useLayoutEffect(() => {
+    if (!auto) viewport.current!.scrollTop = 0
+  }, [auto, sheet])
+  useLayoutEffect(() => {
     const box = viewport.current!
     const changedView = lastView.current !== full
     lastView.current = full
-    if (!auto) { if (!changedView) box.scrollTop = 0; return }
-    if (browsing) return
+    const reflow = lastTranslations.current !== translations
+    lastTranslations.current = translations
+    if (!auto || browsing) return
     const center = (smooth: boolean) => {
       const current = box.children[Math.max(0,active)] as HTMLElement
       if (!current) return
@@ -209,7 +242,7 @@ export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Pla
         Math.abs(box.scrollTop - top) < box.clientHeight * 1.15
       box.scrollTo({top, behavior: animate ? 'smooth' : 'instant'})
     }
-    center(!changedView)
+    center(!changedView && !reflow)
     const observer = new ResizeObserver(() => {
       if (box.dataset.size !== box.clientWidth + '/' + box.clientHeight) {
         box.dataset.size = box.clientWidth + '/' + box.clientHeight
@@ -218,14 +251,15 @@ export function SongText({ lyrics, player, full }: { lyrics: Lyrics; player: Pla
     })
     observer.observe(box)
     return () => observer.disconnect()
-  }, [active, auto, browsing, sheet, full])
+  }, [active, auto, browsing, sheet, full, translations])
   useEffect(() => () => clearTimeout(timer.current), [])
   return <section className="song-text" aria-label="Текст песни">
     <div ref={viewport} className={'verse ' + (!auto ? 'plain' : browsing ? 'browsing' : 'tracking')}
       tabIndex={0} onWheel={manual} onTouchMove={manual} onKeyDown={e => {
         if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manual()
       }}>
-      <Lines sheet={sheet} active={active} word={word} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}/>
+      <Lines sheet={sheet} active={active} word={word} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}
+        language={language} translations={translations}/>
     </div>
     {browsing && <LiquidGlass as="button" surface="action" className="follow" onClick={() => browse(false)}>
       <ArrowDownToLine size={17}/>К текущей строке</LiquidGlass>}

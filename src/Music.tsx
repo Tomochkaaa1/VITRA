@@ -330,6 +330,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const backdrop = media ? cover : tone.cover
   const online = !!config.music.onlineLyrics
   const priority = config.music.lyricsPriority === 'lines' ? 'lines' : 'words'
+  const target = config.music.lyricsTranslation
+  const language = target === 'ru' || target === 'en' ? target : 'off'
   const [setup, showSetup] = useState(false)
   // A paused track is still useful when reopening step 3. Going through
   // "Continue without music" keeps the demo until playback actually starts.
@@ -479,7 +481,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             <button className="open-panel-settings" data-surface="glass" onClick={() => more('glass')}><SlidersHorizontal/>Стекло панели<ChevronRight/></button>
             <button className="open-panel-settings" data-surface="island" onClick={() => more('island')}><RectangleEllipsis/>Островок<ChevronRight/></button>
             <strong className="lyrics-heading" id="volume-heading">Регулятор громкости</strong>
-            <div className="volume-options" role="group" aria-labelledby="volume-heading">
+            <div className="player-options volume-options" role="group" aria-labelledby="volume-heading">
               <button aria-pressed={volumeStyle === 'simple'} onClick={() => update('music',{volumeStyle:'simple'})}>Простой</button>
               <button aria-pressed={volumeStyle === 'compact'} onClick={() => update('music',{volumeStyle:'compact'})}>Компактный</button>
             </div>
@@ -493,8 +495,19 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <ImageIcon/>Выбрать файл
               {art && <small>{art.origin} · {art.width} × {art.height}</small>}
             </button>}
+            <strong className="lyrics-heading">Текст песни</strong>
+            <div className="translation-settings">
+              <strong id="translation-heading">Автоперевод</strong>
+              <div className="player-options translation-options" role="group" aria-labelledby="translation-heading"
+                aria-describedby="translation-info">
+                {([['off','Выключен'],['ru','Русский'],['en','Английский']] as const).map(([value,label]) =>
+                  <button key={value} aria-pressed={language === value} onClick={() => update('music',{lyricsTranslation:value})}>
+                    {label}
+                  </button>)}
+              </div>
+              <p id="translation-info">При включении VITRA отправляет строки в Google Переводчик, в том числе из ваших файлов LRC и TXT.</p>
+            </div>
             {media && <>
-              <strong className="lyrics-heading">Текст песни</strong>
               <button className="choose-sync" aria-haspopup="dialog" onClick={() => { closeMenu(); showSetup(true) }}>
                 <MessageSquareQuote/>Приоритет поиска
                 <small>{priority === 'words' ? 'По словам' : 'По строкам'}</small><ChevronRight/>
@@ -541,7 +554,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
           artist={artist} album={album}/>
       </div>
       {visible && (lyrics.status === 'ready'
-          ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full}/>
+          ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}
     </div> : !player.pending && <IdlePlayer error={error} service={service} select={() => chooseService(true)}/>}
     </>}
