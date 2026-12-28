@@ -3,7 +3,8 @@ import { ArrowRight, ArrowUpRight, Check, ChevronLeft, Minimize, Play } from 'lu
 import { LiquidGlass } from './LiquidGlass'
 import { Slider } from './Controls'
 import { LyricsChoices } from './LyricsSetup'
-import { openService, services } from './Streaming'
+import { openAccess, openService, services } from './Streaming'
+import { android } from './playerPlatform'
 import { afterSave, defaultPlayerGlass, type MusicStep, type Update, type Widget } from './model'
 import type { Playback } from './media'
 import type { Sheet } from './lyrics'
@@ -47,6 +48,15 @@ function Listen({service, next, error}: {service: typeof services[number]; next:
     try { await openService(service); set('waiting') }
     catch { set('error') }
   }
+  if (android && error) return <>
+    <Vinyl icon={service.icon}/>
+    <h1 id="intro-title">Подключи музыку</h1>
+    <p>Разреши VITRA Плееру доступ к уведомлениям в Android, чтобы видеть трек и управлять музыкой. Содержимое сообщений VITRA не читает.</p>
+    <div className="intro-actions">
+      <LiquidGlass as="button" surface="action" className="intro-primary" onClick={openAccess}>Открыть настройки<ArrowUpRight/></LiquidGlass>
+      <LiquidGlass as="button" surface="action" onClick={next}>Продолжить без музыки</LiquidGlass>
+    </div>
+  </>
   return <>
     <Vinyl icon={service.icon}/>
     <h1 id="intro-title">Давай включим музыку</h1>

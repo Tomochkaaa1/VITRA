@@ -4,6 +4,8 @@
 
 **[Скачать VITRA для Windows x64](https://github.com/Tomochkaaa1/VITRA/releases/latest)** · [Сборка из исходников](#разработка)
 
+Для Android 10 и новее доступен отдельный [VITRA Плеер с виджетом](player-android/README.md). Он использует тот же интерфейс, поиск текста и автоперевод, что и плеер Windows.
+
 ![Расположение виджетов на трёх мониторах](docs/monitors.png)
 
 ## Использование

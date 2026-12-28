@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { android, invoke } from './playerPlatform'
 import { native, report } from './model'
 import { useArtwork } from './artwork'
 import type { Song } from './lyrics'
@@ -26,6 +26,7 @@ export const sampleLyrics = [
 ].map((s, i) => '[' + Math.floor(i / 15) + ':' + String(i * 4 % 60).padStart(2, '0') + '.00]' + s).join('\n')
 
 export function appName(source: string) {
+  if (android && source.includes('|')) return source.slice(source.indexOf('|') + 1)
   if (/spotify/i.test(source)) return 'Spotify'
   if (/(yandex|яндекс).*(music|музыка)|music.*yandex/i.test(source)) return 'Яндекс Музыка'
   if (/applemusic/i.test(source)) return 'Apple Music'
@@ -46,7 +47,7 @@ function position(s: Snapshot) {
 }
 
 export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true) {
-  const fake = example || !native
+  const fake = example || (!native && !android)
   // An outstanding first read should not flash the idle screen over a loaded track.
   const [snapshot, setMedia] = useState<Snapshot | null>()
   const media = snapshot ?? null
@@ -67,6 +68,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     async function read() {
       if (!alive) return
       clearTimeout(timer)
+      if (android && document.hidden) return
       const ticket = ++serial
       let delay = full ? 850 : 1500
       try {
@@ -91,10 +93,12 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     refresh.current = read
     void read()
     window.addEventListener('focus', read)
+    if (android) document.addEventListener('visibilitychange', read)
     return () => {
       alive = false
       clearTimeout(timer)
       window.removeEventListener('focus', read)
+      document.removeEventListener('visibilitychange', read)
       refresh.current = async () => {}
     }
   }, [fake, full, inert])
@@ -137,7 +141,8 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
         setMedia(media)
         refresh.current()
       }
-      report('Приложение не выполнило команду. Проверьте активный плеер Windows.')
+      report(android ? 'Команда недоступна. Проверьте музыкальное приложение.' :
+        'Приложение не выполнило команду. Проверьте активный плеер Windows.')
     } finally { busy.current = null }
   }
   return { media, pending:snapshot === undefined, ...artwork, error, now, act, identity, fake,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { android, invoke } from './playerPlatform'
 import { appName } from './media'
 import { LiquidGlass } from './LiquidGlass'
 
@@ -41,7 +41,7 @@ function useVolume(source: string, demo: boolean) {
         busy = false
         if (active && pending) void sync()
         else if (active && pointer.current === null && !document.hidden) {
-          timer = window.setTimeout(sync, current.current ? 120 : 1200)
+          timer = window.setTimeout(sync, current.current ? (android ? 500 : 120) : 1200)
         }
       }
     }
@@ -96,7 +96,7 @@ export function Volume({mode, source, demo}: {mode: Mode; source: string; demo: 
   const simple = mode === 'simple', vertical = mode === 'compact'
   const level = value?.level ?? 0
   const audible = value?.muted ? 0 : level
-  const name = demo ? 'Пример без звука' : appName(source)
+  const name = demo ? 'Пример без звука' : android ? 'Громкость мультимедиа' : appName(source)
   const title = value ? name + ' · ' + (value.muted ? 'Звук выключен' : level + '%') : 'Громкость недоступна · ' + name
   function set(level: number) {
     if (current.current) write.current({level:Math.round(Math.max(0, Math.min(100, level))), muted:false})

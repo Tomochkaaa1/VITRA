@@ -1,0 +1,19 @@
+<resources>
+    <style name="PlayerTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#10110F</item>
+        <item name="android:statusBarColor">#10110F</item>
+        <item name="android:navigationBarColor">#10110F</item>
+        <item name="android:colorAccent">#B8BC83</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="MediaKey">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:padding">7dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+    </style>
+    <string name="description">Текущий трек, перемотка и управление музыкой</string>
+</resources>

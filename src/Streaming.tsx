@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { android, invoke } from './playerPlatform'
+import { report } from './model'
 import { Check, Music2, Play, X } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
 
@@ -10,6 +11,16 @@ export const services = [
 ]
 type Service = typeof services[number]
 export const openService = (service: Service) => invoke<void>('open_streaming_service', {service:service.id})
+export const openAccess = () => invoke('notification_settings').catch(report)
+
+export function MusicAccess() {
+  return <section className="idle-player music-access" data-glass-skip="" aria-labelledby="access-title">
+    <span className="idle-note" aria-hidden="true"><Music2 strokeWidth={1.7}/></span>
+    <h2 id="access-title">Подключите музыку</h2>
+    <p>Разрешите VITRA Плееру доступ к уведомлениям в настройках Android. Он нужен для управления музыкой. VITRA не читает содержимое сообщений.</p>
+    <LiquidGlass as="trigger" material="clear" tint={0} size="lg" onClick={openAccess}>Открыть настройки</LiquidGlass>
+  </section>
+}
 
 export function ServicePicker({selected, choose, close}: {
   selected?: Service; choose: (id: string) => void; close: () => void
@@ -34,7 +45,8 @@ export function ServicePicker({selected, choose, close}: {
         aria-pressed={selected === service} onClick={() => choose(service.id)}>
         {service.name}{selected === service && <Check size={18}/>}
       </LiquidGlass>)}
-      <p>Spotify и Яндекс Музыка откроются в приложении, если оно установлено. Остальные сервисы откроются в браузере.</p>
+      <p>{android ? 'Сервис откроется в приложении, если оно установлено, или в браузере.' :
+        'Spotify и Яндекс Музыка откроются в приложении, если оно установлено. Остальные сервисы откроются в браузере.'}</p>
     </div>
   </LiquidGlass>
 }
@@ -46,6 +58,7 @@ export function IdlePlayer({error, service, select}: {error: boolean; service?: 
     setFailed(undefined)
     return openService(service).catch(() => setFailed(service.id))
   }
+  if (android && error) return <MusicAccess/>
   return <section className="idle-player" data-glass-skip="" aria-labelledby="idle-title">
     <span className="idle-note" aria-hidden="true"><Music2 strokeWidth={1.7}/></span>
     <h2 id="idle-title">{error ? 'Нет доступа к музыке' : 'Что послушаем?'}</h2>

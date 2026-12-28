@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { android, invoke } from './playerPlatform'
 import { artistKey, normalizeSong, type Song } from './lyrics'
 import type { Media } from './media'
 
-type Origin = 'Windows' | 'iTunes' | 'Deezer' | 'Свой файл'
+type Origin = 'Windows' | 'Android' | 'iTunes' | 'Deezer' | 'Свой файл'
+const localOrigin = android ? 'Android' : 'Windows'
+const mismatchMessage = 'В каталоге другая обложка. Оставили версию ' + localOrigin + '.'
 type Art = { url: string; width: number; height: number; side: number; origin: Origin; sample: Uint8ClampedArray }
 const limit = 12 * 1024 * 1024
 
@@ -55,6 +57,20 @@ async function stored(key: string, value?: Blob | null): Promise<Blob | undefine
       tx.onabort = () => reject(tx.error)
     })
   } finally { db.close() }
+}
+
+// RemoteViews runs outside the WebView and cannot access its IndexedDB.
+async function widgetCover(key: string, file: File | null) {
+  let thumbnail = ''
+  if (file) {
+    const bitmap = await createImageBitmap(file,{resizeWidth:192,resizeHeight:192})
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 192
+    canvas.getContext('2d')!.drawImage(bitmap,0,0)
+    bitmap.close()
+    thumbnail = canvas.toDataURL('image/jpeg',.9).split(',')[1]
+  }
+  await invoke('widget_cover',{track:JSON.parse(key),thumbnail})
 }
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
@@ -137,7 +153,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
       if (stopped) return
       const useHD = hd && (!win || (hd.side > win.side && sameArt(win,hd)))
       display({id,art:useHD ? hd : win,message:hd && win && !useHD && hd.side > win.side
-        ? 'В каталоге другая обложка. Оставили версию Windows.' : message})
+        ? mismatchMessage : message})
     }
     async function find() {
       const track = normalizeSong(song)
@@ -185,7 +201,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
           }
         } catch { /* Try the next catalog on errors or timeouts. */ }
       }
-      message = hd || enough() ? '' : mismatch ? 'В каталоге другая обложка. Оставили версию Windows.'
+      message = hd || enough() ? '' : mismatch ? mismatchMessage
         : searched ? 'Подходящей крупной обложки не нашлось.' : 'Не удалось подключиться к каталогам.'
       choose()
     }
@@ -194,7 +210,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
         const bytes = await invoke<ArrayBuffer>('media_art',{source:song.source,title:song.title,artist:song.artist,album:song.album})
         if (stopped) return
         if (bytes.byteLength) {
-          const art = await decode(new Blob([bytes]),'Windows')
+          const art = await decode(new Blob([bytes]),localOrigin)
           if (!retain(art)) return
           if (!win || art.side > win.side || (art.side === win.side && !sameArt(art,win))) {
             win = art
@@ -244,6 +260,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
       URL.revokeObjectURL(art.url)
     }
     await stored(key,file).catch(() => { throw new Error('Не удалось сохранить обложку в профиле VITRA.') })
+    if (android) await widgetCover(key,file).catch(() => { /* Keep the media session cover in the widget. */ })
     const channel = new BroadcastChannel('vitra-art')
     channel.postMessage(key)
     channel.close()

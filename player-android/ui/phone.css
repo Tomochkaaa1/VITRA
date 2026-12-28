@@ -1,0 +1,54 @@
+html,body,#root { height:100%; overflow:hidden; overscroll-behavior:none; -webkit-tap-highlight-color:transparent }
+button,input[type=range] { touch-action:manipulation }
+.music-stage .text-menu { overscroll-behavior:contain; scrollbar-width:thin }
+.music-stage .text-menu > button,.music-stage .text-menu .toggle label { min-height:44px }
+.music-stage .player-options button { min-height:39px }
+.android-font { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
+.android-font select { padding:9px; background:#fff1; border-radius:12px }
+.music-stage .vol-simple .volume-slider, .music-stage .position input { touch-action:none }
+.music-stage .intro-scroll,.music-stage .text-prompt,.music-stage .text-menu,.music-stage dialog { scrollbar-width:none }
+.music-stage .music-access p { font-size:16px; max-width:32ch }
+/* Keep the foreground cover sharp. Blur a smaller layer behind it on slow GPUs. */
+html[data-glass-renderer=css] .atmosphere img {
+  width:25%; height:25%; margin:auto; scale:4; filter:blur(2vw) saturate(1.38)
+}
+/* The full-screen SVG has two large Gaussian filters. Preserve its palette
+   without rasterizing them on phones with a slow software renderer. */
+html[data-glass-renderer=css] .music-stage {
+  animation:none;
+  background-image:radial-gradient(ellipse at 9% 8%,#646541,transparent 46%),
+    radial-gradient(ellipse at 96% 86%,#414633,transparent 38%)
+}
+html[data-glass-renderer=css] .intro-sky {
+  background:radial-gradient(ellipse 52% 43% at 45% 28%,#79774a,transparent),
+    radial-gradient(ellipse 85% 72% at 50% 12%,#424630,transparent),#10130e
+}
+@media (max-width:560px) {
+  .music-stage .player-tools { top:14px; gap:6px; grid-template-columns:minmax(0,1fr) auto }
+  .music-stage .source-name { justify-content:flex-start; max-width:100% }
+  .music-stage .lyrics-tools button,.music-stage .exit-fullscreen { min-width:40px; min-height:42px }
+  .music-stage .text-menu { max-height:calc(100dvh - 92px) }
+  .music-stage .text-prompt > div { gap:8px; justify-content:flex-start }
+  .music-stage .text-prompt h2 { font-size:clamp(23px,6.6vw,32px) }
+  .music-stage .text-prompt p { margin-block:10px; font-size:15px }
+  .music-stage .text-prompt .import-link { min-height:44px }
+  .music-stage .idle-player button { white-space:normal; line-height:1.2 }
+  .music-stage .transport button { min-width:40px; min-height:42px }
+  .music-stage .position input { height:32px }
+  .music-stage .choose-sync { flex-wrap:nowrap; padding-inline:0; gap:6px }
+  .music-stage .choose-sync small { font-size:12px }
+  .music-stage.solo { --sleeve:min(77vw,calc(100dvh - 360px)) }
+  .music-stage.solo .record-data { min-width:79vw }
+  .music-stage.solo .record { padding-top:34px }
+  .music-stage .picker-body input { font-size:16px }
+}
+@media (max-height:490px) {
+  .music-stage .player-tools { top:9px }
+  .music-stage .text-menu { max-height:calc(100dvh - 80px) }
+  .music-stage .music-access .idle-note { display:none }
+  .music-stage .music-access p { margin:8px 0 16px }
+  .music-stage.solo { --sleeve:min(42vh,32vw) }
+  .music-stage.solo .record { flex-direction:row; width:86vw; gap:8vw; padding-top:30px }
+  .music-stage.solo .record-data { margin:0; min-width:0 }
+  .music-stage.solo .sleeve { width:var(--sleeve); flex:none }
+}

@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
   Repeat, Repeat1, Shuffle, Search, X, Music2, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
-import { IdlePlayer, ServicePicker, services } from './Streaming'
+import { IdlePlayer, openAccess, ServicePicker, services } from './Streaming'
+import { android, invoke } from './playerPlatform'
 import { LiquidGlass } from './LiquidGlass'
 import { GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
 import { GlassCard } from './components/liquid-glass/glass-card'
@@ -238,7 +239,7 @@ function ArtworkDialog({player, close, online, update}: {
         <LiquidGlass as="button" surface="control" onClick={() => file.current?.click()}><FileUp size={18}/>Выбрать файл</LiquidGlass>
         {art?.origin === 'Свой файл' && <LiquidGlass as="button" surface="control" onClick={() => void replace(null)}><RotateCcw size={17}/>Сбросить</LiquidGlass>}
       </div>
-      <LiquidGlass as="p" surface="control" role="status" data-active={!!warning}>{warning || 'JPG, PNG или WebP до 12 МБ. Файл сохранится на этом компьютере для текущего трека.'}</LiquidGlass>
+      <LiquidGlass as="p" surface="control" role="status" data-active={!!warning}>{warning || 'JPG, PNG или WebP до 12 МБ. Файл сохранится на этом ' + (android ? 'устройстве' : 'компьютере') + ' для текущего трека.'}</LiquidGlass>
     </div>
   </LiquidGlass>
 }
@@ -311,7 +312,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [leaving, leave] = useState(false)
   const [waitForPlay, wait] = useState(false)
   const [visible, show] = useState(true)
-  const [menu, more] = useState<boolean | 'glass' | 'island'>(false)
+  const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget'>(false)
   const [choosing, chooseService] = useState(false)
   const service = services.find(item => item.id === config.music.streamingService)
   const glass = {...defaultPlayerGlass,...config.music.playerGlass}
@@ -365,7 +366,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   function setOnline(onlineLyrics: boolean) { update('music', {onlineLyrics}) }
   async function close() {
     await afterSave()
-    if (native) await getCurrentWindow().close().catch(report)
+    if (android) await invoke('close').catch(report)
+    else if (native) await getCurrentWindow().close().catch(report)
     else dismiss()
   }
   function repeatIntro() {
@@ -393,7 +395,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const layout = intro ? 'intro-host' : !media ? 'no-session' : visible ? 'split' : 'solo'
   return <div ref={stage} tabIndex={-1} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
       (!intro && media && full ? ' full-lyrics' : '')}
-    style={{'--art-color':tone.color, '--player-font':playerFont(config.music.font)} as CSSProperties}>
+    style={{'--art-color':tone.color, '--player-font':android && config.music.font === 'Georgia' ? 'serif' :
+      android && config.music.font === 'Consolas' ? 'monospace' : playerFont(config.music.font)} as CSSProperties}>
     <PlayerNotice/>
     {(intro || leaving) && <MusicIntro step={step} music={config.music} update={update} player={session}
       lyrics={liveIntro ? lyrics : undefined}
@@ -473,11 +476,29 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             <Slider label="Прозрачность" value={island.transparency} change={transparency => setIsland({transparency})}/>
             <Slider label="Блики" value={island.rim} change={rim => setIsland({rim})}/>
           </SurfaceSettings>}
+          {android && menu === 'widget' && <SurfaceSettings title="Виджет" close={closeMenu} back={backToMenu}
+            reset={() => update('music',{panel:true,transparency:40,blur:22,glass:78,font:'Rubik'})}>
+            <Toggle label="Подложка" on={config.music.panel} change={panel => update('music',{panel})}/>
+            <Slider label="Прозрачность" value={config.music.transparency} change={transparency => update('music',{transparency})}/>
+            <Slider label="Размытие" value={config.music.blur} max={40} unit=" px" change={blur => update('music',{blur})}/>
+            <Slider label="Блики" value={config.music.glass} change={glass => update('music',{glass})}/>
+            <label className="android-font">Шрифт интерфейса
+              <select value={config.music.font} onChange={e => update('music',{font:e.target.value})}>
+                <option value="Rubik">Rubik</option><option value="Manrope Variable">Manrope</option>
+                <option value="Georgia">С засечками</option><option value="Consolas">Моноширинный</option>
+              </select>
+            </label>
+            <button onClick={() => invoke('pin_widget').catch(report)}>Добавить на главный экран</button>
+          </SurfaceSettings>}
           {menu === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
             <div className="row"><strong>Настройки плеера</strong><button onClick={closeMenu} aria-label="Закрыть меню"><X size={18}/></button></div>
-            {native && <button className="choose-service" aria-haspopup="dialog" onClick={() => { closeMenu(); chooseService(true) }}>
+            {(native || android) && <button className="choose-service" aria-haspopup="dialog" onClick={() => { closeMenu(); chooseService(true) }}>
               <Music2/>Стриминговый сервис<small>{service?.name || 'Выбрать'}</small><ChevronRight/>
             </button>}
+            {android && <>
+              <button data-surface="widget" className="open-panel-settings" onClick={() => more('widget')}><Music2/>Виджет и шрифт<ChevronRight/></button>
+              <button onClick={openAccess}><SlidersHorizontal/>Доступ к музыке</button>
+            </>}
             <button className="open-panel-settings" data-surface="glass" onClick={() => more('glass')}><SlidersHorizontal/>Стекло панели<ChevronRight/></button>
             <button className="open-panel-settings" data-surface="island" onClick={() => more('island')}><RectangleEllipsis/>Островок<ChevronRight/></button>
             <strong className="lyrics-heading" id="volume-heading">Регулятор громкости</strong>
@@ -485,7 +506,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <button aria-pressed={volumeStyle === 'simple'} onClick={() => update('music',{volumeStyle:'simple'})}>Простой</button>
               <button aria-pressed={volumeStyle === 'compact'} onClick={() => update('music',{volumeStyle:'compact'})}>Компактный</button>
             </div>
-            <p>В режиме «Фулл текст» шкала всегда открывается над панелью.</p>
+            <p>{android && 'Изменяет общую громкость мультимедиа или подключённого устройства. '}В режиме «Фулл текст» шкала всегда открывается над панелью.</p>
             <strong className="lyrics-heading">Обложка</strong>
             <Toggle label="Крупные обложки из сети" on={!!config.music.onlineArt} change={onlineArt => update('music',{onlineArt})}/>
             <p>Название трека и исполнитель передаются в iTunes. Если подходящей обложки нет, плеер проверит Deezer.</p>
@@ -531,10 +552,11 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
                 </div>
                 <p>Плюс показывает строки раньше, минус — позже.</p>
               </>}
-              <p>Пробел — пауза. Стрелки ← и → перематывают на 5 секунд. С Shift они переключают треки.</p>
+              <p>{android ? 'Нажмите на строку для перемотки. Доступные кнопки зависят от музыкального приложения.' :
+                'Пробел — пауза. Стрелки ← и → перематывают на 5 секунд. С Shift они переключают треки.'}</p>
             </>}
             <button onClick={repeatIntro} aria-haspopup="dialog"><RotateCcw/>Повторить знакомство с VITRA</button>
-            {native && <button onClick={() => { showExample(!example); show(true); more(false) }}>
+            {(native || android) && <button onClick={() => { showExample(!example); show(true); more(false) }}>
               <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
           </section>}
         </div>
@@ -546,7 +568,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       <div className="record">
         <div className="sleeve" aria-hidden={full}>
           <img src={cover} key={cover} draggable={false} alt={media.album ? 'Обложка «' + media.album + '»' : ''}/>
-          {!full && player.canSave && !config.music.onlineArt && art?.origin === 'Windows' && art.side < 600 &&
+          {!full && player.canSave && !config.music.onlineArt && (art?.origin === 'Windows' || art?.origin === 'Android') && art.side < 600 &&
             <LiquidGlass as="button" surface="action" type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
               onClick={() => editArt(player.identity)}>Найти HD</LiquidGlass>}
         </div>
