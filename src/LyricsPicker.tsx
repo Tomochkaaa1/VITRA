@@ -53,10 +53,11 @@ export function LyricsPicker({song, priority, pick, close}: {
         if (!list.length) notify('В LRCLIB ничего не нашлось. Проверьте название песни и исполнителя.')
       } else {
         const plain = action === 'plain'
-        const text = plain ? await fetchPlain(artist,title,ctl.signal) : (await readRecording(action,ctl.signal)).text
+        const {text,recording} = plain ? {text:await fetchPlain(artist,title,ctl.signal), recording:undefined}
+          : await readRecording(action,ctl.signal)
         if (ctl.signal.aborted) return
         if (!text) { notify('У этой записи нет текста. Выберите другую версию.'); return }
-        pick({text, source:api, title:plain ? title.trim() : action.trackName, artist:plain ? artist.trim() : action.artistName})
+        pick({text, recording, source:api, title:plain ? title.trim() : action.trackName, artist:plain ? artist.trim() : action.artistName})
         close()
       }
     } catch (e) {

@@ -229,6 +229,142 @@ async function checkIdle(page) {
     assert.equal(await btn(page,name).count(),0)
   assert.doesNotMatch(await page.locator('.music-stage').innerText(),/Текст не найден|Текст недоступен|Ищем текст|Без слов|не передало название/)
 }
+async function checkDuet() {
+  const p=await surface('player',1280,800,true,'words')
+  const click=name=>btn(p,name).click()
+  const open=async()=>{ await click('Настройки плеера'); await click('Duet Mode') }
+  const close=async()=>{ await p.keyboard.press('Escape'); await p.keyboard.press('Escape') }
+  const file=(label,name,raw)=>p.getByLabel(label).setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(raw)})
+  const load=raw=>file('Файл с текстом','test.lrc',raw)
+  const voices=p.locator('[data-voice]')
+  const current=p.locator('.song-line.current')
+  const transcript='[00:04]Гаснет свет\n[00:12]Зажигаются окна\n[00:25]<00:25>Поезд <00:27>уходит\n[00:30]Утро\n[00:40]Море'
+  const reference='[Verse 1: Анна]\nГаснет свет\n[Verse 2: Никита]\nЗажигаются окна\nПоезд уходит!\n[Chorus: Both]\nУтро\n[Verse 3: Анна]\nМоре'
+  await setTrack(p,{artist:'Анна feat. Никита'})
+  await p.locator('.text-prompt').waitFor()
+  await load(transcript)
+  await current.locator('.singing').waitFor()
+  const style=el=>el.evaluate(n=>{
+    const s=getComputedStyle(n)
+    return [s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.letterSpacing,s.color]
+  })
+  const base=await style(current.locator('.line-content'))
+  assert.equal(await voices.count(),0)
+  await open()
+  assert.equal(await btn(p,'Автоматически').getAttribute('aria-pressed'),'true')
+  await file('Файл с партиями','roles.txt',reference)
+  await current.locator('[data-voice=right]').waitFor()
+  assert.deepEqual(await style(current.locator('.singing')),base)
+  assert.equal(await current.locator('.singing').textContent(),'Поезд ')
+  const position=()=>voices.evaluateAll(nodes=>nodes.map(el=>{
+    const box=el.closest('.line-content').getBoundingClientRect(), r=el.getBoundingClientRect()
+    return Math.abs(r.left-box.left)<2?'left':Math.abs(r.right-box.right)<2?'right':
+      Math.abs(r.left+r.right-box.left-box.right)<2?'center':'outside'
+  }))
+  const order=['left','right','right','center','left']
+  assert.deepEqual(await position(),order)
+  assert.equal(await p.locator('.vocal-name').count(),0)
+  await p.getByRole('switch',{name:'Имена при смене партии'}).click()
+  assert.deepEqual(await p.locator('.vocal-name').allTextContents(),['Анна','Никита','Вместе','Анна'])
+  if (process.env.VITRA_PREVIEWS) await p.screenshot({path:'output/VITRA-0.2.31-settings.png'})
+  await p.getByRole('switch',{name:'Поменять стороны'}).click()
+  assert.deepEqual(await position(),['right','left','left','center','right'])
+  await click('Выключено')
+  assert.equal(await voices.count(),0)
+  assert.equal(await current.locator('.singing').textContent(),'Поезд ')
+  await click('Автоматически')
+  await current.locator('[data-voice=left]').waitFor()
+  await p.getByRole('switch',{name:'Поменять стороны'}).click()
+  await close()
+  await click('Фулл текст')
+  assert.deepEqual(await position(),order)
+  if (process.env.VITRA_PREVIEWS) await p.screenshot({path:'output/VITRA-0.2.31-duet.png'})
+  await voices.last().click()
+  assert.equal((await calls(p,'media_action')).at(-1).at,40)
+  await p.waitForFunction(()=>document.querySelector('.current')?.textContent.includes('Море'))
+  await open()
+  await click('Убрать разметку')
+  await voices.first().waitFor({state:'detached'})
+  await close()
+  const overlap='[Куплет: Анна]\n[00:02]Свет\n[Куплет: Никита]\n[00:25]<00:25>Капли <00:27>воды\n[Бэк-вокал: Анна]\n[00:25]<00:25>Тихий <00:28>дождь\n[Куплет: Оля]\n[00:30]Ветер'
+  await load(overlap)
+  await p.locator('.backing-vocal').waitFor()
+  await p.locator('.backing-vocal').click()
+  await current.locator('.backing-vocal .singing').waitFor()
+  assert.equal(await current.locator('.singing').count(),2)
+  assert(await current.locator('.backing-vocal').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)<parseFloat(getComputedStyle(el.parentElement).fontSize)))
+  assert.equal(await p.locator('.vocal-name').count(),4)
+  await load('[00:02]Далеко\n[00:25]<00:25>Город <00:28>(эхо)')
+  await open()
+  await file('Файл с партиями','vocals.txt','[Verse: Анна]\nДалеко\nГород\n[Background: Никита]\nЭхо')
+  await current.locator('.backing-vocal .waiting').waitFor()
+  assert.equal(await current.locator('.singing').textContent(),'Город ')
+  assert.equal(await current.locator('.waiting').textContent(),'(эхо)')
+  await close()
+  await setTrack(p,{source:'YandexMusic.exe',title:'Другая запись'})
+  await p.locator('.text-prompt').waitFor()
+  assert.equal(await voices.count(),0)
+  await p.close()
+  console.log('PASS Duet Mode, role import, physical alignment, labels, swap, off, full lyrics, overlapping words and seek')
+}
+async function checkDuetNetwork() {
+  const p=await surface('player',1280,800,true,'lines')
+  const track={artist:'Река и море & Анна',title:'Над водой'}
+  const record={trackName:track.title,artistName:track.artist,duration:96,id:77,
+    syncedLyrics:'[00:04]Свет\n[00:25]<00:25>Берег <00:26>реки\n[00:31]Окна\n[00:31]Эхо'}
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'}
+  const requests=[]
+  const id='12345-456-12345678.ttml'
+  const index={metadata:[['artists',['Река и море','Анна']],['musicName',[track.title]]],rawLyricFile:id}
+  const xml='<tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><head><metadata>'+
+    '<ttm:agent xml:id="v1"><ttm:name>Река и море</ttm:name></ttm:agent>'+
+    '<ttm:agent xml:id="v2"><ttm:name>Анна</ttm:name></ttm:agent></metadata></head><body>'+
+    '<p ttm:agent="v1">Свет</p><p ttm:agent="v2">Берег реки</p>'+
+    '<p ttm:agent="v1">Окна<span ttm:agent="v2" ttm:role="x-bg">Эхо</span></p></body></tt>'
+  await p.route('https://lrclib.net/**',route=>route.fulfill({headers,json:[record]}))
+  await p.route('https://raw.githubusercontent.com/**',route=>{
+    const url=new URL(route.request().url())
+    requests.push(url.pathname.split('/').pop())
+    return route.fulfill({headers,body:url.pathname.endsWith('.jsonl')?JSON.stringify(index):xml})
+  })
+  await setTrack(p,track)
+  await btn(p,'Включить поиск').click()
+  await p.locator('.song-line.current').waitFor()
+  await btn(p,'Настройки плеера').click()
+  await btn(p,'Duet Mode').click()
+  await p.getByText('Для этой записи нет подтверждённых партий.').waitFor()
+  assert.deepEqual(requests,[])
+  await p.getByRole('switch',{name:'Искать партии в AMLL'}).click()
+  await p.locator('.current [data-voice=right]').waitFor()
+  assert.equal(await p.locator('.backing-vocal').textContent(),'Эхо')
+  assert.equal(await p.locator('.singing').count(),0)
+  assert.deepEqual(requests,['raw-lyrics-index.jsonl',id])
+  await btn(p,'Выключено').click()
+  assert.equal(await p.locator('[data-voice]').count(),0)
+  await btn(p,'Автоматически').click()
+  await p.locator('.current [data-voice=right]').waitFor()
+  assert.equal(requests.length,2)
+  // Hold a second recording's response while the service changes. Its
+  // annotation must never reach the new track or overwrite the old cache.
+  const delayed = {...track,album:'Radio'}
+  record.id=78
+  let release
+  const hold = new Promise(resolve=>{ release=resolve })
+  await p.route('https://raw.githubusercontent.com/**/raw-lyrics/*.ttml',async route=>{
+    await hold
+    await route.fulfill({headers,body:xml}).catch(()=>{})
+  })
+  const started = p.waitForRequest('https://raw.githubusercontent.com/**/raw-lyrics/*.ttml')
+  await setTrack(p,delayed)
+  await started
+  await setTrack(p,{source:'YandexMusic.exe',title:'Соло',artist:'Инна'})
+  await p.locator('[data-voice]').first().waitFor({state:'detached'})
+  release()
+  await p.waitForFunction(()=>document.querySelector('.record-label strong')?.textContent==='Соло')
+  assert.equal(await p.locator('[data-voice]').count(),0)
+  await p.close()
+  console.log('PASS opt-in AMLL, actual worker, TTML, post-processing cache, line priority')
+}
 async function checkTranslations() {
   const p=await surface('player',1280,800,true,'words')
   const sent=[]
@@ -561,6 +697,8 @@ async function checkMiniGlass(driver, webgl) {
   await page.close()
 }
 try {
+  await checkDuet()
+  await checkDuetNetwork()
   await checkTranslations()
   await checkMiniGlass(browser,false)
   const gpu=await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']})

@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
+import { Fragment, useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
 import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
-import { fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet } from './lyrics'
+import { fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet, type RecordingInfo, type Part } from './lyrics'
+import type { Layout, Voice } from './duet'
 import { translateLyrics, type TranslationLanguage, type Translations } from './translations'
 import { sampleLyrics, type Playback } from './media'
 import { report } from './model'
@@ -17,8 +18,8 @@ function remember(key: string, value: string) {
 }
 
 type Status = 'off' | 'loading' | 'none' | 'ready' | 'instrumental' | 'error'
-export type Choice = {text: string; source: 'LRCLIB' | 'lyrics.ovh'; title: string; artist: string}
-type Entry = Pick<Choice, 'text' | 'source'> & Partial<Pick<Choice, 'title' | 'artist'>> & {
+export type Choice = {text: string; source: 'LRCLIB' | 'lyrics.ovh'; title: string; artist: string; recording?: RecordingInfo}
+type Entry = Pick<Choice, 'text' | 'source' | 'recording'> & Partial<Pick<Choice, 'title' | 'artist'>> & {
   picked?: boolean; priority?: LyricsPriority; checkedAt?: number
 }
 type State = {key: string; status: Status; msg?: string; local?: boolean} & Partial<Entry>
@@ -29,7 +30,7 @@ function cachedEntry(raw: string): Entry | null {
     const data = JSON.parse(raw)
     if (typeof data.text !== 'string' || !data.text || !['lyrics.ovh','LRCLIB'].includes(data.source)) return null
     return {text:data.text, source:data.source, picked:data.picked === true, title:data.title, artist:data.artist,
-      priority:data.priority, checkedAt:data.checkedAt}
+      priority:data.priority, checkedAt:data.checkedAt, recording:data.recording}
   } catch { return null }
 }
 function cache(key: string, entry: Entry) {
@@ -67,11 +68,11 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
     if (lookup === 'off') { set({key, status:'off'}); return }
     // Recheck older caches and new preferences without blanking the previous text.
     const legacy = entry?.text || (stored && !stored.startsWith('{') ? stored : '')
-    const restore = () => set({key, text:legacy, source:'LRCLIB', status:'ready'})
+    const restore = () => set({key, text:legacy, source:'LRCLIB', recording:entry?.recording, status:'ready'})
     if (legacy) {
       restore()
       if (lookup === 'cached') return
-      if (entry?.priority === priority && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
+      if (entry?.recording && entry.priority === priority && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
     } else if (lookup === 'cached') { set({key, status:'off'}); return }
     else set({key, status:'loading'})
     let alive = true
@@ -79,13 +80,13 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
     const timeout = setTimeout(() => controller.abort(), 11500)
     const start = setTimeout(async () => {
       try {
-        const { text, instrumental } = await fetchLyrics({title, artist, album, duration}, controller.signal, priority)
+        const { text, instrumental, recording } = await fetchLyrics({title, artist, album, duration}, controller.signal, priority)
         if (!alive) return
         if (text) {
           if (text.length > 200000 || !parseLyrics(text).lines.length) throw Error()
           if (legacy && parseLyrics(legacy).timed && !parseLyrics(text).timed) return
-          set({key, status:'ready', text, source:'LRCLIB'})
-          cache(key, {text, source:'LRCLIB', priority, checkedAt:Date.now()})
+          set({key, status:'ready', text, recording, source:'LRCLIB'})
+          cache(key, {text, recording, source:'LRCLIB', priority, checkedAt:Date.now()})
         } else if (legacy) restore()
         else set({key, status:instrumental ? 'instrumental' : 'none'})
       } catch (e) {
@@ -96,12 +97,15 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
       } finally { clearTimeout(timeout) }
     }, 420)
     return () => { alive = false; clearTimeout(start); clearTimeout(timeout); controller.abort() }
-  }, [key, title, artist, album, duration, lookup, revision, fake, choice, priority])
+  }, [key, title, artist, album, duration, lookup, revision, fake, choice, priority, player.identity])
   const data = state.key === key ? state : {key, status:'loading' as const}
   const linesOnly = priority === 'lines' && !data.local && !data.picked
   const sheet = useMemo(() => {
     const parsed = parseLyrics(data.text ?? '')
-    if (linesOnly) for (const line of parsed.lines) line.words = undefined
+    if (linesOnly) for (const line of parsed.lines) {
+      line.words = undefined
+      line.parts?.forEach(part=>{ part.words = undefined })
+    }
     return parsed
   }, [data.text, linesOnly])
   async function importFile(file?: File) {
@@ -167,28 +171,54 @@ function useTranslations(sheet: Sheet, language: TranslationLanguage, active: nu
   return result?.sheet === sheet && result.language === language ? result.lines : undefined
 }
 
-const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump, language, translations}: {
-  sheet: Sheet; active: number; word: number; browsing: boolean; canSeek: boolean; jump: (at: number) => void
+type DuetProps = {layout?: Layout | null; swap: boolean; names: boolean}
+const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump, language, translations, layout, swap, names}: {
+  sheet: Sheet; active: number; word: string; browsing: boolean; canSeek: boolean; jump: (at: number) => void
   language: TranslationLanguage; translations?: Translations
-}) {
+} & DuetProps) {
   function translation(text: string) {
     const value = translations?.get(text)
     return value && <span className="line-translation" lang={language}>({value})</span>
+  }
+  const positions = word.split(',').map(Number)
+  function original(part: Part, current: boolean, index: number, from=0, to=part.text.length) {
+    if (!part.text) return <span aria-label="Проигрыш" className="interlude">•••</span>
+    if (!current || !part.words) return part.text.slice(from,to)
+    const position = positions[index]
+    let offset = 0
+    return part.words.map((w,j)=>{
+      const start = offset
+      offset += w.text.length
+      if (start>=to || offset<=from) return null
+      return <span className={j > position ? 'waiting' : j === position ? 'sung singing' : 'sung'} key={j}>
+        {w.text.slice(Math.max(0,from-start),to-start)}
+      </span>
+    })
+  }
+  function verse(voice: Voice | null | undefined, simultaneous:boolean, body:React.ReactNode) {
+    const side = !swap || !voice?.side || voice.side==='center' ? voice?.side : voice.side==='right' ? 'left' : 'right'
+    const name = voice?.name && (names || layout?.multiple) ? voice.name : ''
+    return <span className={(simultaneous ? 'simultaneous-line ' : '')+
+      (voice?.backing ? 'backing-vocal' : '')} data-voice={side}>
+      {name && <span className="vocal-name">{name}</span>}{body}
+    </span>
   }
   return <>{sheet.lines.map((l,i) => {
     const current = i === active
     const distance = Math.min(3, Math.abs(i-active))
     const className = 'song-line ' + (current ? 'current' : 'd' + distance)
-    const original = l.text
-      ? current && l.words
-        ? l.words.map((w, j) => <span className={j > word ? 'waiting' : j === word ? 'sung singing' : 'sung'} key={j}>{w.text}</span>)
-        : l.text
-      : <span aria-label="Проигрыш" className="interlude">•••</span>
+    const voices = layout?.rows[i]
     // The parser groups simultaneous LRC lines into a single seekable cue.
-    const content = <span className="line-content">
-      {translations && l.text.includes('\n')
-        ? l.text.split('\n').map((text,j) => <span className="simultaneous-line" key={j}>{text}{translation(text)}</span>)
-        : <>{original}{translation(l.text)}</>}
+    const content = <span className={'line-content'+(voices?.some(Boolean) ? ' duet-line' : '')}>
+      {(l.parts ?? [l]).map((part,j)=>{
+        const voice = voices?.[j]
+        const echo = voice?.echo
+        const body = <>{original(part,current,j,0,echo?.start)}{translation(part.text)}</>
+        return <Fragment key={j}>
+          {l.parts || voice ? verse(voice,!!l.parts || !!echo,body) : body}
+          {echo && verse(echo.voice,true,original(part,current,j,echo.start))}
+        </Fragment>
+      })}
     </span>
     return canSeek && sheet.timed
       ? <button className={className} key={i} onClick={() => jump(l.at)} aria-current={current || undefined}
@@ -197,9 +227,9 @@ const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump,
   })}</>
 })
 
-export function SongText({ lyrics, player, full, language }: {
+export function SongText({ lyrics, player, full, language, layout, swap, names }: {
   lyrics: Lyrics; player: Playback; full: boolean; language: TranslationLanguage
-}) {
+} & DuetProps) {
   const { sheet, offset } = lyrics
   const { media, now, act } = player
   const viewport = useRef<HTMLDivElement>(null)
@@ -210,8 +240,10 @@ export function SongText({ lyrics, player, full, language }: {
   const active = auto ? lineAt(sheet.lines, now + offset) : -1
   const translations = useTranslations(sheet, language, active)
   const lastTranslations = useRef(translations)
-  const words = sheet.lines[active]?.words
-  const word = words ? lineAt(words, now + offset) : -1
+  const cue = sheet.lines[active]
+  // Only trigger a render when a word actually changes, including in overlapping parts.
+  const word = cue ? (cue.parts ?? [cue]).map(p=>p.words ? lineAt(p.words,now+offset) : -1).join(',') : ''
+  const previous = useRef({layout,names})
   const action = useRef(act)
   action.current = act
   const jump = useMemo(() => (at: number) => {
@@ -231,7 +263,9 @@ export function SongText({ lyrics, player, full, language }: {
     const box = viewport.current!
     const changedView = lastView.current !== full
     lastView.current = full
-    const reflow = lastTranslations.current !== translations
+    const reflow = lastTranslations.current !== translations || previous.current.layout !== layout ||
+      previous.current.names !== names
+    previous.current = {layout,names}
     lastTranslations.current = translations
     if (!auto || browsing) return
     const center = (smooth: boolean) => {
@@ -251,7 +285,7 @@ export function SongText({ lyrics, player, full, language }: {
     })
     observer.observe(box)
     return () => observer.disconnect()
-  }, [active, auto, browsing, sheet, full, translations])
+  }, [active, auto, browsing, sheet, full, translations, layout, names])
   useEffect(() => () => clearTimeout(timer.current), [])
   return <section className="song-text" aria-label="Текст песни">
     <div ref={viewport} className={'verse ' + (!auto ? 'plain' : browsing ? 'browsing' : 'tracking')}
@@ -259,7 +293,7 @@ export function SongText({ lyrics, player, full, language }: {
         if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manual()
       }}>
       <Lines sheet={sheet} active={active} word={word} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}
-        language={language} translations={translations}/>
+        language={language} translations={translations} layout={layout} swap={swap} names={names}/>
     </div>
     {browsing && <LiquidGlass as="button" surface="action" className="follow" onClick={() => browse(false)}>
       <ArrowDownToLine size={17}/>К текущей строке</LiquidGlass>}

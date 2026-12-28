@@ -3,7 +3,7 @@ import { MusicGlass, type MusicBackdrop } from './MusicGlass'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
-  Repeat, Repeat1, Shuffle, Search, X, Music2, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
+  Repeat, Repeat1, Shuffle, Search, X, Music2, UsersRound, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
 import { IdlePlayer, openAccess, ServicePicker, services } from './Streaming'
 import { android, invoke } from './playerPlatform'
 import { LiquidGlass } from './LiquidGlass'
@@ -23,6 +23,7 @@ import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
 import { MusicIntro } from './MusicIntro'
 import { useLyricsView } from './useLyricsView'
+import { useDuet } from './useDuet'
 import { Volume } from './Volume'
 
 export { openPlayer }
@@ -55,7 +56,7 @@ function PanelSurface({glass}: {glass: Panel}) {
 }
 
 function SurfaceSettings({title, children, reset, back, close}: {
-  title: string; children: React.ReactNode; reset: () => void; back: () => void; close: () => void
+  title: string; children: React.ReactNode; reset?: () => void; back: () => void; close: () => void
 }) {
   const first = useRef<HTMLButtonElement>(null)
   useEffect(() => { first.current?.focus({preventScroll:true}) },[])
@@ -66,7 +67,7 @@ function SurfaceSettings({title, children, reset, back, close}: {
       <button onClick={close} aria-label="Закрыть меню"><X/></button>
     </div>
     {children}
-    <button className="reset-panel" onClick={reset}><RotateCcw/>Сбросить оформление</button>
+    {reset && <button className="reset-panel" onClick={reset}><RotateCcw/>Сбросить оформление</button>}
   </section>
 }
 
@@ -312,7 +313,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [leaving, leave] = useState(false)
   const [waitForPlay, wait] = useState(false)
   const [visible, show] = useState(true)
-  const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget'>(false)
+  const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget' | 'duet'>(false)
   const [choosing, chooseService] = useState(false)
   const service = services.find(item => item.id === config.music.streamingService)
   const glass = {...defaultPlayerGlass,...config.music.playerGlass}
@@ -345,6 +346,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const liveIntro = intro && !fake && !!media && (playing || !silentIntro)
   const lookupOnline = online && (intro ? step === 'lyrics' && liveIntro : visible)
   const lyrics = useLyrics(player, lookupOnline ? 'online' : liveIntro ? 'cached' : 'off', priority)
+  const duet = useDuet(player,lyrics,config.music,!intro && visible)
+  const automatic = config.music.duetMode !== 'off'
+  const vocalFile = useRef<HTMLInputElement>(null)
   const {stage, full, toggle} = useLyricsView(!intro && visible && !!media)
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
@@ -466,6 +470,36 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <Ellipsis/>
             </GlassButtonGroupItem>
           </LiquidGlass>
+          {menu === 'duet' && <SurfaceSettings title="Duet Mode" close={closeMenu} back={backToMenu}>
+            <div className="duet-detail">
+              <div className="player-options duet-options" role="group" aria-label="Режим диалога">
+                <button aria-pressed={automatic} onClick={()=>update('music',{duetMode:'auto'})}>Автоматически</button>
+                <button aria-pressed={!automatic} onClick={()=>update('music',{duetMode:'off'})}>Выключено</button>
+              </div>
+              <p>Строки исполнителей появятся слева и справа, общие строки — по центру. Без разметки текст выглядит как обычно.</p>
+            </div>
+            <Toggle label="Поменять стороны" on={!!config.music.duetSwap} disabled={!automatic}
+              change={duetSwap=>update('music',{duetSwap})}/>
+            <div className="duet-detail">
+              <Toggle label="Имена при смене партии" disabled={!automatic || !!duet.layout?.multiple}
+                on={!!config.music.duetNames || !!duet.layout?.multiple} change={duetNames=>update('music',{duetNames})}/>
+              <p>Для трёх и более голосов имена видны всегда.</p>
+            </div>
+            <div className="duet-detail">
+              <Toggle label="Искать партии в AMLL" on={!!config.music.duetCommunity} disabled={!automatic || !online}
+                change={duetCommunity=>update('music',{duetCommunity})}/>
+              <p>{!online && 'Сначала включите поиск в LRCLIB. '}Для дуэтов из LRCLIB плеер загружает каталог AMLL с GitHub и запрашивает разметку по номеру файла.</p>
+            </div>
+            {automatic && visible && !fake && !!lyrics.text && <>
+              <p role="status">{duet.pending ? 'Проверяем разметку…' : duet.layout ? 'Источник партий · '+duet.layout.source :
+                duet.custom ? 'Не удалось сопоставить партии. Попробуйте другой файл.' : 'Для этой записи нет подтверждённых партий.'}</p>
+              <input hidden ref={vocalFile} type="file" accept=".lrc,.txt,.ttml" aria-label="Файл с партиями"
+                onChange={e=>{ void duet.importFile(e.target.files?.[0]); e.target.value='' }}/>
+              <button className="duet-file" onClick={()=>vocalFile.current?.click()}><FileUp/>{duet.custom ? 'Заменить разметку' : 'Открыть файл с партиями'}</button>
+              <p>Выберите TTML или текст с пометками [Куплет: Имя] в TXT или LRC. Исходные строки и время сохранятся.</p>
+              {duet.custom && <button onClick={duet.remove}><Trash2/>Убрать разметку</button>}
+            </>}
+          </SurfaceSettings>}
           {menu === 'glass' && <SurfaceSettings title="Стекло панели" reset={() => setGlass(defaultPlayerGlass)} close={closeMenu} back={backToMenu}>
             <Slider label="Прозрачность" value={glass.transparency} change={transparency => setGlass({transparency})}/>
             <Slider label="Размытие" value={glass.blur} max={40} unit=" px" change={blur => setGlass({blur})}/>
@@ -517,6 +551,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               {art && <small>{art.origin} · {art.width} × {art.height}</small>}
             </button>}
             <strong className="lyrics-heading">Текст песни</strong>
+            <button className="open-panel-settings" data-surface="duet" onClick={()=>more('duet')}><UsersRound/>Duet Mode<ChevronRight/></button>
             <div className="translation-settings">
               <strong id="translation-heading">Автоперевод</strong>
               <div className="player-options translation-options" role="group" aria-labelledby="translation-heading"
@@ -576,7 +611,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
           artist={artist} album={album}/>
       </div>
       {visible && (lyrics.status === 'ready'
-          ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}/>
+          ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}
+              layout={duet.layout} swap={!!config.music.duetSwap} names={!!config.music.duetNames}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}
     </div> : !player.pending && <IdlePlayer error={error} service={service} select={() => chooseService(true)}/>}
     </>}

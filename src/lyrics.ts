@@ -1,23 +1,42 @@
 export type Word = { at: number; text: string }
-export type Line = { at: number; text: string; words?: Word[] }
+export type Part = { text: string; words?: Word[]; section?: string }
+export type Line = Part & { at: number; parts?: Part[] }
 export type Song = { title: string; artist: string; album: string; duration: number }
 export type Sheet = { lines: Line[]; timed: boolean }
-export type Result = { text: string; instrumental: boolean }
+export type RecordingInfo = { artist: string; title: string; duration: number; id?: number; reference?: string }
+export type Result = { text: string; instrumental: boolean; recording?: RecordingInfo }
 export type LyricsPriority = 'words' | 'lines'
 
 const stamp = (min: string, sec: string) => Number(min) * 60 + Number(sec.replace(',', '.'))
+// Only consume structural tags in an annotated document. Bracketed lyrics,
+// parenthetical echoes and untagged files must not acquire a singer.
+const vocalTag = /^\[((?:verse|pre[- ]?chorus|post[- ]?chorus|chorus|refrain|hook|bridge|intro|outro|breakdown|interlude|instrumental|solo|background(?: vocals?)?|backing(?: vocals?)?|bg|vocal|куплет|припев|предприпев|бридж|вступление|проигрыш|бэк[- ]?вокал|вокал)(?:\s+\d+)?(?:\s*:[^\]\r\n]{1,180})?)\]\s*/i
+export function hasVocalTags(text: string) {
+  return text.split(/\r?\n/).some(row => {
+    const tag = vocalTag.exec(row.replace(/^(?:\s*\[\d+:[\d.,]+\])*\s*/,''))?.[1]
+    return tag && (tag.includes(':') || /^(?:bg|back|бэк)/i.test(tag))
+  })
+}
 export function parseLyrics(raw: string): Sheet {
   const offset = Number(raw.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1] || 0) / 1000
   const lines: Line[] = [], plain: Line[] = []
   let totalMarks = 0
+  let section: string | undefined
+  const annotated = raw.includes('[') && hasVocalTags(raw)
   for (const row of raw.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const tags = [...row.matchAll(/\[(\d{1,4}):([0-5]?\d(?:[.,]\d{1,3})?)\]/g)]
+    let body = (tags.length ? row.slice(tags.at(-1)!.index! + tags.at(-1)![0].length) : row).trim()
+    const label = annotated && vocalTag.exec(body)
+    if (label) {
+      section = label[1]
+      body = body.slice(label[0].length)
+      if (!body) continue
+    } else if (annotated && /^\[[^\]]+\]$/.test(body)) section = undefined
     if (!tags.length) {
-      if (row.trim() && !/^\s*\[(ar|ti|al|by|length|re|ve|offset|au):/i.test(row))
-        plain.push({ at: 0, text: row.trim() })
+      if (body && !/^\s*\[(ar|ti|al|by|length|re|ve|offset|au):/i.test(body))
+        plain.push({ at: 0, text:body, section })
       continue
     }
-    const body = row.slice(tags.at(-1)!.index! + tags.at(-1)![0].length).trim()
     const marks = [...body.matchAll(/<(\d{1,4}):([0-5]?\d(?:[.,]\d{1,3})?)>/g)]
     totalMarks += marks.length * tags.length
     if (totalMarks > 30000 || tags.length > 200) throw Error('В тексте слишком много меток')
@@ -28,7 +47,7 @@ export function parseLyrics(raw: string): Sheet {
         at: stamp(m[1], m[2]) - offset + t - (stamp(tags[0][1], tags[0][2]) - offset),
         text: body.slice(m.index! + m[0].length, marks[i+1]?.index ?? body.length),
       })).filter(w => w.text)
-      lines.push({ at: Math.max(0, t), text, words: words.length && marks[0].index === 0 ? words : undefined })
+      lines.push({ at: Math.max(0, t), text, section, words: words.length && marks[0].index === 0 ? words : undefined })
       if (lines.length > 3000) throw new Error('В тексте слишком много строк')
     }
   }
@@ -38,8 +57,12 @@ export function parseLyrics(raw: string): Sheet {
     const prev = compact.at(-1)
     if (prev && prev.at === line.at) {
       if (line.text && prev.text !== line.text) {
+        if (!prev.text) { compact[compact.length-1] = line; continue }
+        prev.parts ??= [{text:prev.text, words:prev.words, section:prev.section}]
+        prev.parts.push(line)
         prev.text = [prev.text, line.text].filter(Boolean).join('\n')
         prev.words = undefined
+        prev.section = undefined
       }
     } else compact.push(line)
   }
@@ -141,7 +164,7 @@ export type Recording = {
 const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/ё/g,'е')
   .replace(/[à-åçè-ïñò-öù-ýÿ]/g, c => c.normalize('NFD')[0]).replace(/[^\p{L}\d]/gu, '')
 const artistName = (s: string) => s.replace(/(?:\s*[-–—]\s*Topic|\s*vevo|\s+official(?:\s+channel)?)\s*$/i,'').trim()
-const collaborators = /[,;、]|\s(?:feat\.?|ft\.?|featuring|&|x|×|совм\.)\s/i
+export const collaborators = /[,;、&]|\s(?:feat\.?|ft\.?|featuring|x|×|совм\.)\s/i
 const lead = (s: string) => artistName(s).split(collaborators)[0].trim()
 export const artistKey = (s: string) => {
   const name = clean(lead(s))
@@ -210,7 +233,13 @@ function extract(track?: Recording): Result {
     ? lyricsfileLrc(track.lyricsfile, !track.syncedLyrics) : ''
   for (const text of [enhanced, track.syncedLyrics, track.plainLyrics]) {
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) continue
-    try { if (parseLyrics(text).lines.length) return { text, instrumental:false } } catch { /* try the next format */ }
+    try {
+      if (!parseLyrics(text).lines.length) continue
+      const reference = [track.plainLyrics, track.syncedLyrics].find(other =>
+        typeof other === 'string' && other !== text && other.length <= 200000 && hasVocalTags(other))
+      return {text, instrumental:false, recording:{id:track.id, artist:track.artistName,
+        title:track.trackName, duration:track.duration, reference:reference || undefined}}
+    } catch { /* try the next format */ }
   }
   return {text:'',instrumental:!!track.instrumental}
 }
@@ -239,7 +268,7 @@ async function request(path: string, signal: AbortSignal) {
     if (Date.now() < nextRequest) await new Promise(done => setTimeout(done, nextRequest-Date.now()))
     signal.throwIfAborted()
     const response = await fetch('https://lrclib.net/api/' + path,{
-      ...options, signal, headers:{'Lrclib-Client':'VITRA v0.2.30 (http://tauri.localhost/)'},
+      ...options, signal, headers:{'Lrclib-Client':'VITRA v0.2.31 (https://github.com/Tomochkaaa1/VITRA)'},
     })
     if (response.status === 429 || response.status === 503) {
       const after = response.headers.get('Retry-After') || ''

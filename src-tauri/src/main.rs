@@ -383,6 +383,10 @@ fn main() {
                         music.entry("onlineArt").or_insert(json!(false));
                         music.entry("lyricsPriority").or_insert(Value::Null);
                         music.entry("lyricsTranslation").or_insert(json!("off"));
+                        music.entry("duetMode").or_insert(json!("auto"));
+                        music.entry("duetSwap").or_insert(json!(false));
+                        music.entry("duetNames").or_insert(json!(false));
+                        music.entry("duetCommunity").or_insert(json!(false));
                         music.entry("streamingService").or_insert(Value::Null);
                         music.entry("onboarding").or_insert(json!("welcome"));
                         // The webview merges missing panel settings with its current defaults.
