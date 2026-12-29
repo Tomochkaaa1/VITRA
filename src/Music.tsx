@@ -23,6 +23,7 @@ import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
 import { MusicIntro } from './MusicIntro'
 import { useLyricsView } from './useLyricsView'
+import { DuetEditor } from './DuetEditor'
 import { useDuet } from './useDuet'
 import { Volume } from './Volume'
 
@@ -313,7 +314,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [leaving, leave] = useState(false)
   const [waitForPlay, wait] = useState(false)
   const [visible, show] = useState(true)
-  const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget' | 'duet'>(false)
+  const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget' | 'duet' | 'edit'>(false)
   const [choosing, chooseService] = useState(false)
   const service = services.find(item => item.id === config.music.streamingService)
   const glass = {...defaultPlayerGlass,...config.music.playerGlass}
@@ -348,7 +349,10 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const lyrics = useLyrics(player, lookupOnline ? 'online' : liveIntro ? 'cached' : 'off', priority)
   const duet = useDuet(player,lyrics,config.music,!intro && visible)
   const automatic = config.music.duetMode !== 'off'
+  const duetStatus = !automatic ? 'Выключено' : duet.pending ? 'Проверка…' : duet.layout ? 'Активен' :
+    !visible || fake || !lyrics.text ? 'Авто' : 'Нет разметки'
   const vocalFile = useRef<HTMLInputElement>(null)
+  const editorPosition = useRef(0)
   const {stage, full, toggle} = useLyricsView(!intro && visible && !!media)
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
@@ -362,6 +366,11 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const button = useRef<HTMLDivElement>(null)
   const closeMenu = () => { more(false); button.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus() }
   function backToMenu() {
+    if (menu==='edit') {
+      more('duet')
+      requestAnimationFrame(()=>button.current?.querySelector<HTMLButtonElement>('[data-surface=edit]')?.focus())
+      return
+    }
     more(true)
     requestAnimationFrame(() => button.current?.querySelector<HTMLButtonElement>('[data-surface="' + menu + '"]')?.focus())
   }
@@ -470,6 +479,11 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <Ellipsis/>
             </GlassButtonGroupItem>
           </LiquidGlass>
+          {menu === 'edit' && <SurfaceSettings title="Правка партий" close={closeMenu} back={backToMenu}>
+            {duet.edit ? <DuetEditor key={duet.edit.id} now={editorPosition.current} sheet={lyrics.sheet}
+              layout={duet.layout} artists={duet.artists} edits={duet.edit.edits} apply={duet.apply}/> :
+              <p>Партии доступны после загрузки текста.</p>}
+          </SurfaceSettings>}
           {menu === 'duet' && <SurfaceSettings title="Duet Mode" close={closeMenu} back={backToMenu}>
             <div className="duet-detail">
               <div className="player-options duet-options" role="group" aria-label="Режим диалога">
@@ -488,11 +502,17 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             <div className="duet-detail">
               <Toggle label="Искать партии в AMLL" on={!!config.music.duetCommunity} disabled={!automatic || !online}
                 change={duetCommunity=>update('music',{duetCommunity})}/>
-              <p>{!online && 'Сначала включите поиск в LRCLIB. '}Для дуэтов из LRCLIB плеер загружает каталог AMLL с GitHub и запрашивает разметку по номеру файла.</p>
+              <p>{!online && 'Сначала включите поиск в LRCLIB. '}Даже если указан один артист, плеер проверит каталог AMLL с GitHub и запросит разметку по номеру файла.</p>
             </div>
             {automatic && visible && !fake && !!lyrics.text && <>
               <p role="status">{duet.pending ? 'Проверяем разметку…' : duet.layout ? 'Источник партий · '+duet.layout.source :
                 duet.custom ? 'Не удалось сопоставить партии. Попробуйте другой файл.' : 'Для этой записи нет подтверждённых партий.'}</p>
+              <button className="duet-file" data-surface="edit" disabled={!duet.edit} onClick={()=>{
+                editorPosition.current=player.now+lyrics.offset
+                more('edit')
+              }}>
+                <UsersRound/>Исправить партии<ChevronRight/>
+              </button>
               <input hidden ref={vocalFile} type="file" accept=".lrc,.txt,.ttml" aria-label="Файл с партиями"
                 onChange={e=>{ void duet.importFile(e.target.files?.[0]); e.target.value='' }}/>
               <button className="duet-file" onClick={()=>vocalFile.current?.click()}><FileUp/>{duet.custom ? 'Заменить разметку' : 'Открыть файл с партиями'}</button>
@@ -526,6 +546,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
           </SurfaceSettings>}
           {menu === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
             <div className="row"><strong>Настройки плеера</strong><button onClick={closeMenu} aria-label="Закрыть меню"><X size={18}/></button></div>
+            <button className="open-panel-settings" data-surface="duet" aria-label="Duet Mode" aria-describedby="duet-status" onClick={()=>more('duet')}>
+              <UsersRound/>Duet Mode<small id="duet-status">{duetStatus}</small><ChevronRight/>
+            </button>
             {(native || android) && <button className="choose-service" aria-haspopup="dialog" onClick={() => { closeMenu(); chooseService(true) }}>
               <Music2/>Стриминговый сервис<small>{service?.name || 'Выбрать'}</small><ChevronRight/>
             </button>}
@@ -551,7 +574,6 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               {art && <small>{art.origin} · {art.width} × {art.height}</small>}
             </button>}
             <strong className="lyrics-heading">Текст песни</strong>
-            <button className="open-panel-settings" data-surface="duet" onClick={()=>more('duet')}><UsersRound/>Duet Mode<ChevronRight/></button>
             <div className="translation-settings">
               <strong id="translation-heading">Автоперевод</strong>
               <div className="player-options translation-options" role="group" aria-labelledby="translation-heading"

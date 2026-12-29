@@ -1,7 +1,8 @@
 import { Fragment, useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
 import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
-import { fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet, type RecordingInfo, type Part } from './lyrics'
+import { artistCredits, fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet, type RecordingInfo, type Part } from './lyrics'
+import { labelNames } from './vocalMetadata'
 import type { Layout, Voice } from './duet'
 import { translateLyrics, type TranslationLanguage, type Translations } from './translations'
 import { sampleLyrics, type Playback } from './media'
@@ -20,7 +21,7 @@ function remember(key: string, value: string) {
 type Status = 'off' | 'loading' | 'none' | 'ready' | 'instrumental' | 'error'
 export type Choice = {text: string; source: 'LRCLIB' | 'lyrics.ovh'; title: string; artist: string; recording?: RecordingInfo}
 type Entry = Pick<Choice, 'text' | 'source' | 'recording'> & Partial<Pick<Choice, 'title' | 'artist'>> & {
-  picked?: boolean; priority?: LyricsPriority; checkedAt?: number
+  picked?: boolean; priority?: LyricsPriority; checkedAt?: number; searchVersion?: number; duration?: number
 }
 type State = {key: string; status: Status; msg?: string; local?: boolean} & Partial<Entry>
 
@@ -30,7 +31,8 @@ function cachedEntry(raw: string): Entry | null {
     const data = JSON.parse(raw)
     if (typeof data.text !== 'string' || !data.text || !['lyrics.ovh','LRCLIB'].includes(data.source)) return null
     return {text:data.text, source:data.source, picked:data.picked === true, title:data.title, artist:data.artist,
-      priority:data.priority, checkedAt:data.checkedAt, recording:data.recording}
+      priority:data.priority, checkedAt:data.checkedAt, recording:data.recording,
+      searchVersion:data.searchVersion, duration:data.duration}
   } catch { return null }
 }
 function cache(key: string, entry: Entry) {
@@ -47,6 +49,7 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
   const { media, fake } = player
   const title = media?.title?.trim() || '', artist = media?.artist?.trim() || ''
   const album = media?.album || '', duration = Math.round(media?.duration || 0)
+  const source = media?.source
   const key = 'song:' + JSON.stringify([artist, title, album])
   const [revision, retry] = useState(0)
   const [state, set] = useState<State>({key:'', status:'off'})
@@ -63,7 +66,10 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
     if (local) { set({key, text:local, status:'ready', local:true}); return }
     if (choice?.key === key) { set({...choice, picked:true, status:'ready'}); return }
     const stored = read('lrclib:' + key)
-    const entry = cachedEntry(stored)
+    const prior = cachedEntry(stored)
+    const entry = prior && (!prior.recording?.isrc || !media?.isrc || prior.recording.isrc===media.isrc) &&
+      (!prior.recording?.trackId || !media?.trackId || prior.recording.trackId===media.trackId) &&
+      (prior.picked || !prior.duration || !duration || Math.abs(prior.duration-duration)<=3) ? prior : null
     if (entry?.picked) { set({...entry, key, status:'ready'}); return }
     if (lookup === 'off') { set({key, status:'off'}); return }
     // Recheck older caches and new preferences without blanking the previous text.
@@ -72,7 +78,8 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
     if (legacy) {
       restore()
       if (lookup === 'cached') return
-      if (entry?.recording && entry.priority === priority && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
+      if (entry?.recording && entry.searchVersion === 2 && entry.priority === priority &&
+          Math.abs((entry.duration || 0)-duration)<=3 && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
     } else if (lookup === 'cached') { set({key, status:'off'}); return }
     else set({key, status:'loading'})
     let alive = true
@@ -80,13 +87,15 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
     const timeout = setTimeout(() => controller.abort(), 11500)
     const start = setTimeout(async () => {
       try {
-        const { text, instrumental, recording } = await fetchLyrics({title, artist, album, duration}, controller.signal, priority)
+        const { text, instrumental, recording } = await fetchLyrics({title, artist, album, duration,source,artists:media?.artists,albumArtist:media?.albumArtist,trackId:media?.trackId,isrc:media?.isrc}, controller.signal, priority)
         if (!alive) return
         if (text) {
+          if (recording && media?.trackId) recording.trackId=media.trackId
+          if (recording && media?.isrc) recording.isrc=media.isrc
           if (text.length > 200000 || !parseLyrics(text).lines.length) throw Error()
           if (legacy && parseLyrics(legacy).timed && !parseLyrics(text).timed) return
           set({key, status:'ready', text, recording, source:'LRCLIB'})
-          cache(key, {text, recording, source:'LRCLIB', priority, checkedAt:Date.now()})
+          cache(key, {text, recording, source:'LRCLIB', priority, checkedAt:Date.now(), searchVersion:2,duration})
         } else if (legacy) restore()
         else set({key, status:instrumental ? 'instrumental' : 'none'})
       } catch (e) {
@@ -97,17 +106,19 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
       } finally { clearTimeout(timeout) }
     }, 420)
     return () => { alive = false; clearTimeout(start); clearTimeout(timeout); controller.abort() }
-  }, [key, title, artist, album, duration, lookup, revision, fake, choice, priority, player.identity])
+  }, [key, title, artist, album, duration, source, lookup, revision, fake, choice, priority, player.identity])
   const data = state.key === key ? state : {key, status:'loading' as const}
   const linesOnly = priority === 'lines' && !data.local && !data.picked
   const sheet = useMemo(() => {
-    const parsed = parseLyrics(data.text ?? '')
+    const credits = labelNames({artist,title,album,artists:media?.artists,albumArtist:media?.albumArtist})
+    if (data.recording) credits.push(...artistCredits(data.recording),...data.recording.guests || [])
+    const parsed = parseLyrics(data.text ?? '',credits)
     if (linesOnly) for (const line of parsed.lines) {
       line.words = undefined
       line.parts?.forEach(part=>{ part.words = undefined })
     }
     return parsed
-  }, [data.text, linesOnly])
+  }, [data.text, data.recording, artist, title, linesOnly, player.identity])
   async function importFile(file?: File) {
     if (!file) return
     try {
@@ -196,10 +207,10 @@ const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump,
     })
   }
   function verse(voice: Voice | null | undefined, simultaneous:boolean, body:React.ReactNode) {
-    const side = !swap || !voice?.side || voice.side==='center' ? voice?.side : voice.side==='right' ? 'left' : 'right'
+    const side = !voice?.side ? (layout ? 'center' : undefined) : !swap || voice.side==='center' ? voice.side : voice.side==='right' ? 'left' : 'right'
     const name = voice?.name && (names || layout?.multiple) ? voice.name : ''
     return <span className={(simultaneous ? 'simultaneous-line ' : '')+
-      (voice?.backing ? 'backing-vocal' : '')} data-voice={side}>
+      (voice?.backing ? 'backing-vocal' : '')} data-voice={side} data-attribution={layout ? voice?.state || 'unknown' : undefined}>
       {name && <span className="vocal-name">{name}</span>}{body}
     </span>
   }
@@ -208,20 +219,23 @@ const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump,
     const distance = Math.min(3, Math.abs(i-active))
     const className = 'song-line ' + (current ? 'current' : 'd' + distance)
     const voices = layout?.rows[i]
+    const attribution=layout?.attribution[i].state || 'unknown'
     // The parser groups simultaneous LRC lines into a single seekable cue.
-    const content = <span className={'line-content'+(voices?.some(Boolean) ? ' duet-line' : '')}>
+    const content = <span className={'line-content'+(voices && l.text ? ' duet-line' : '')}>
       {(l.parts ?? [l]).map((part,j)=>{
         const voice = voices?.[j]
         const echo = voice?.echo
-        const body = <>{original(part,current,j,0,echo?.start)}{translation(part.text)}</>
+        const reply = echo && !echo.voice.backing
+        const body = <>{original(part,current,j,0,echo?.start)}{!reply && translation(part.text)}</>
         return <Fragment key={j}>
-          {l.parts || voice ? verse(voice,!!l.parts || !!echo,body) : body}
+          {l.parts || (voices && part.text) ? verse(voice,!!l.parts || !!echo,body) : body}
           {echo && verse(echo.voice,true,original(part,current,j,echo.start))}
+          {reply && translation(part.text)}
         </Fragment>
       })}
     </span>
     return canSeek && sheet.timed
-      ? <button className={className} key={i} onClick={() => jump(l.at)} aria-current={current || undefined}
+      ? <button className={className} data-attribution={attribution} key={i} onClick={() => jump(l.at)} aria-current={current || undefined}
           tabIndex={browsing || current || (i === 0 && active === -1) ? 0 : -1}>{content}</button>
       : <div key={i} className={className} aria-current={current || undefined}>{content}</div>
   })}</>

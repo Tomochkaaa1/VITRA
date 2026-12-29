@@ -1,7 +1,7 @@
 {
   "name": "vitra",
   "private": true,
-  "version": "0.2.31",
+  "version": "0.2.37",
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",

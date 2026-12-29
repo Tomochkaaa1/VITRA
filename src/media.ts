@@ -55,7 +55,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   const [now, setNow] = useState(0)
   const refresh = useRef<() => Promise<void>>(async () => {})
   const busy = useRef<Action | null>(null)
-  const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album]) : ''
+  const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album, media.trackId, media.isrc, media.artists, media.albumArtist]) : ''
   useEffect(() => {
     let alive = true, timer = 0, serial = 0
     setError(false)

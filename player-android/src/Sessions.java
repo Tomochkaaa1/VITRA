@@ -169,6 +169,8 @@ final class Sessions {
         String shuffle = t.shuffle == null ? "" : t.shuffle.getName().toString().toLowerCase(Locale.ROOT);
         String repeat = t.repeat == null ? "" : t.repeat.getName().toString().toLowerCase(Locale.ROOT);
         return new JSONObject().put("source",t.source).put("title",t.title).put("artist",t.artist).put("album",t.album)
+                .put("albumArtist",t.text(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))
+                .put("trackId",t.text(MediaMetadata.METADATA_KEY_MEDIA_ID))
                 .put("duration",t.duration/1000d).put("position",t.position()/1000d)
                 .put("playing",t.playing).put("rate",t.speed).put("can",can)
                 .put("shuffle",shuffle.contains("disable") || shuffle.contains("turn off") || shuffle.contains("выключить"))

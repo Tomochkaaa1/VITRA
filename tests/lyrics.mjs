@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { translateLyrics } from '../src/translations.ts'
 import { parseLyrics, lineAt, bestMatch, lyricsfileLrc, normalizeSong, fetchLyrics,
-  searchCatalog, rank, fetchPlain, findRecordings } from '../src/lyrics.ts'
+  searchCatalog, rank, fetchPlain, findRecordings, vocalReferences } from '../src/lyrics.ts'
 const sheet = parseLyrics('\uFEFF[ar:Тест]\n[offset:+200]\n[00:04.30][00:14.30]Волна\n[00:08.215]<00:08.215>Синий <00:09.10>свет\n[00:12,6]Город')
 assert(sheet.timed)
 assert.deepEqual(sheet.lines.map(l=>l.text),['Волна','Синий свет','Город','Волна'])
@@ -60,6 +60,18 @@ assert.equal(rank([v2,b],song,'lines')[0],b)
 assert.equal(rank([b,v2],song,'words')[0],v2)
 assert.equal(rank([{...b,trackName:'Лёто (официальный клип)',artistName:'Гость, Группа'}],song).length,1)
 assert.equal(rank([{...b,trackName:'Лето (Live)'},{...b,artistName:'Группировка'}],song).length,0)
+const crossfade = {...song,source:'Spotify.exe',duration:167}
+assert.equal(rank([v2],crossfade)[0],v2)
+assert.equal(rank([v2],{...crossfade,source:'YandexMusic.exe'}).length,0)
+assert.equal(rank([v2],{...crossfade,artist:''}).length,0)
+const featTitle = {...song,title:'Лето (feat. Гость)'}
+assert.equal(rank([{...b,artistName:'Группа & Другой'}],featTitle).length,0)
+assert.equal(rank([{...b,artistName:'Гость & Группа'}],featTitle).length,1)
+assert.equal(rank([{...v2,trackName:'Лето (Live)'},{...v2,duration:185},{...v2,artistName:'Другие'}],crossfade).length,0)
+assert.equal(normalizeSong({...song,title:'Лето (совм. Гость)'}).title,'Лето')
+assert.equal(normalizeSong({...song,title:'Лето (Without You)'}).title,'Лето (Without You)')
+const complete = '[00:00]Строка одна\n[00:04]Вторая строка\n[00:08]Третья строка\n[00:12]Четвёртая строка\n[00:16]Дальше\n[00:20]И ещё'
+assert.equal(bestMatch([{...b,syncedLyrics:complete,lyricsfile:yaml}],song).text,complete)
 assert.equal(bestMatch([{...v2,lyricsfile:yaml},b],song,'lines').text,b.syncedLyrics)
 assert.equal(lyricsfileLrc(yaml.replace("'Синий '","'Синий'")),lyricsfileLrc(yaml))
 console.log('PASS word timings, invalid data fallback, title cleanup, recording selection')
@@ -93,6 +105,22 @@ try {
   replies = [[v2,line],{...line,syncedLyrics:b.syncedLyrics}]
   assert.equal((await fetchLyrics(song,signal,'lines')).text,b.syncedLyrics)
   assert.equal(calls.at(-1).pathname,'/api/get/35')
+  const hit = {...song,artist:'Группа feat. Гость'}
+  replies = [[],[],[{...b,artistName:'Гость'}]]
+  assert.equal((await fetchLyrics(hit,signal,'lines')).text,b.syncedLyrics)
+  assert.equal(calls.at(-1).searchParams.get('artist_name'),'Гость')
+  replies = [[b,{...b,artistName:'Группа & Гость'}]]
+  assert.deepEqual((await fetchLyrics(song,signal,'lines')).recording.guests,['Гость'])
+  const marked = '[Куплет: Гость]\nТест\n[Куплет: Группа]\nПродолжение'
+  replies = [[{...b,id:34},{...b,id:35,plainLyrics:marked},{...b,id:36,plainLyrics:marked},
+    {...b,id:37,trackName:'Лето (Live)',plainLyrics:marked+'!'}]]
+  assert.deepEqual(await vocalReferences(hit,{id:34},['Группа','Гость'],signal),[{text:marked,credits:['Группа']}])
+  assert.equal(calls.at(-1).pathname,'/api/search')
+  const alt = '[00:01][Группа] Тест\n[00:04][Гость] Продолжение'
+  replies = [[{...b,id:34},{...b,id:71,artistName:'Группа & Гость',syncedLyrics:alt}]]
+  assert.deepEqual(await vocalReferences(song,{id:34},['Группа'],signal),[{text:alt,credits:['Группа','Гость']}])
+  replies = [[{...b,id:34},{...b,id:71,artistName:'Группа',plainLyrics:marked}]]
+  assert.deepEqual(await vocalReferences(song,{id:34},['Группа'],signal),[{text:marked,credits:['Группа']}])
   replies = [[b],[v2],{...v2,lyricsfile:yaml}]
   assert.equal((await fetchLyrics(song,signal,'words')).text,lyricsfileLrc(yaml))
   replies = [[v2,{...v2,id:36},{...v2,id:37}], new Response(null,{status:404}),

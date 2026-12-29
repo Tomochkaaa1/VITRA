@@ -216,6 +216,7 @@ pub async fn media_state(app: AppHandle) -> Result<Value> {
             "source": s.SourceAppUserModelId().map_err(err)?.to_string(),
             "title": prop.Title().unwrap_or_default().to_string(),
             "album": prop.AlbumTitle().unwrap_or_default().to_string(),
+            "albumArtist": prop.AlbumArtist().unwrap_or_default().to_string(),
             "artist": artist, "position": position, "duration": duration,
             "playing": playing, "rate": rate,
             "shuffle": info.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false),

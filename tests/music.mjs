@@ -300,6 +300,12 @@ async function checkDuet() {
   await current.locator('.backing-vocal .waiting').waitFor()
   assert.equal(await current.locator('.singing').textContent(),'Город ')
   assert.equal(await current.locator('.waiting').textContent(),'(эхо)')
+  await file('Файл с партиями','dialogue.txt','[Verse: Анна]\nДалеко\nГород\n[Verse: Никита]\nЭхо')
+  await current.locator('.backing-vocal').waitFor({state:'detached'})
+  await current.locator('[data-voice=right] .waiting').waitFor()
+  assert.equal(await current.locator('[data-voice=left] .singing').textContent(),'Город ')
+  assert.equal(await current.locator('[data-voice=right] .waiting').textContent(),'(эхо)')
+  assert.equal((await style(current.locator('[data-voice=right]')))[1],(await style(current.locator('[data-voice=left]')))[1])
   await close()
   await setTrack(p,{source:'YandexMusic.exe',title:'Другая запись'})
   await p.locator('.text-prompt').waitFor()
@@ -307,15 +313,142 @@ async function checkDuet() {
   await p.close()
   console.log('PASS Duet Mode, role import, physical alignment, labels, swap, off, full lyrics, overlapping words and seek')
 }
+async function checkDuetEditor() {
+  const p=await surface('player',1280,800,true,'words')
+  const track={artist:'Лена × Аня',title:'Письмо',duration:96,album:'Альбом',trackId:'first'}
+  const current=p.locator('.song-line.current')
+  const click=name=>btn(p,name).click()
+  const open=async()=>{ await click('Настройки плеера'); await click('Duet Mode'); await click('Исправить партии') }
+  const lines='[Verse 1: Лена]\n[00:04]Свет\n[00:25]<00:25>Берег <00:27>реки\n[Verse 2: Аня]\n[00:31]Окна\n[00:40]День'
+  const load=()=>p.getByLabel('Файл с текстом').setInputFiles({name:'test.lrc',mimeType:'text/plain',buffer:Buffer.from(lines)})
+  const roles=()=>p.locator('[data-voice]').evaluateAll(els=>els.map(e=>e.dataset.voice))
+  const state=()=>current.locator('[data-voice]').getAttribute('data-attribution')
+  await setTrack(p,track)
+  await p.locator('.text-prompt').waitFor()
+  await load()
+  await current.locator('[data-voice=left] .singing').waitFor()
+  await open()
+  assert.equal(await p.getByLabel('С какой строки').inputValue(),'1')
+  await click('Лена'); await click('Аня'); await click('Применить')
+  await current.locator('[data-voice=right] .singing').waitFor()
+  assert.equal(await state(),'single_performer')
+  assert.deepEqual(await roles(),['left','right','right','right'])
+  await click('Выбрать весь раздел')
+  await click('Аня'); await click('Применить (2)')
+  await current.locator('[data-voice=center] .singing').waitFor()
+  assert.equal(await state(),'multiple_performers')
+  await p.getByLabel('С какой строки').selectOption('1')
+  await click('Исполнитель неизвестен')
+  await current.locator('[data-attribution=unknown]').waitFor()
+  assert.equal(await current.locator('.vocal-name').count(),0)
+  assert.equal(await current.locator('.singing').textContent(),'Берег ')
+  const center=await current.locator('[data-voice]').evaluate(v=>{
+    const a=v.getBoundingClientRect(),b=v.parentElement.getBoundingClientRect()
+    return Math.abs(a.left+a.right-b.left-b.right)<2
+  })
+  assert(center)
+  await p.getByLabel('С какой строки').selectOption('2')
+  await p.getByLabel('По какую строку').selectOption('3')
+  await click('Аня')
+  await p.getByLabel('Имя исполнителя').fill('Саша')
+  await click('Добавить имя')
+  await click('Применить (2)')
+  assert.deepEqual(await roles(),['center','center','left','left'])
+  assert(await p.locator('.vocal-name').allTextContents().then(labels=>labels.includes('Саша')))
+  assert.equal(await p.locator('.duet-editor').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+  await p.reload()
+  await setTrack(p,track)
+  await current.locator('[data-attribution=unknown] .singing').waitFor()
+  assert.deepEqual(await roles(),['center','center','left','left'])
+  await setTrack(p,{...track,trackId:'different'})
+  await current.locator('[data-voice=left]').waitFor()
+  assert.deepEqual(await roles(),['left','left','right','right'])
+  await setTrack(p,track)
+  await current.locator('[data-attribution=unknown]').waitFor()
+  await open()
+  await click('Снять правку')
+  await current.locator('[data-voice=left]').waitFor()
+  await click('Сбросить все правки песни')
+  await click('Подтвердить сброс')
+  assert.deepEqual(await roles(),['left','left','right','right'])
+  assert.equal(await p.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('duet-edits:'))),false)
+  await p.close()
+  console.log('PASS manual line, whole section, custom range, unknown centered, separate track IDs, offline reload and reset')
+}
+async function checkUnmarkedEditor() {
+  const p=await surface('player',1250,750,true,'lines')
+  const track={artist:'Ветер with Поле',title:'Проба',album:'Вечер'}
+  await setTrack(p,track)
+  await p.locator('.text-prompt').waitFor()
+  const load=text=>p.getByLabel('Файл с текстом').setInputFiles({name:'sample.lrc',mimeType:'text/plain',buffer:Buffer.from(text)})
+  const raw='[00:04]Один\n[00:25]Два\n[00:31]Три'
+  await load(raw)
+  await p.locator('.song-line.current').waitFor()
+  const click=n=>btn(p,n).click()
+  await click('Настройки плеера')
+  await click('Duet Mode')
+  await p.getByText('Для этой записи нет подтверждённых партий.').waitFor()
+  await click('Исправить партии')
+  await click('Поле')
+  await click('Применить')
+  await p.locator('.current [data-voice=right]').waitFor()
+  assert.equal(await p.locator('[data-voice=center]').count(),2)
+  await p.keyboard.press('Escape')
+  await click('Выключено')
+  assert.equal(await p.locator('[data-voice]').count(),0)
+  await click('Автоматически')
+  await p.locator('.current [data-voice=right]').waitFor()
+  await load(raw.replace('Два','Новое'))
+  await p.locator('.song-line.current').filter({hasText:'Новое'}).waitFor()
+  await p.getByText('Для этой записи нет подтверждённых партий.').waitFor()
+  assert.equal(await p.locator('[data-voice]').count(),0)
+  await load(raw)
+  await p.locator('.current [data-voice=right]').waitFor()
+  assert.deepEqual(errors,[])
+  console.log('PASS line-only LRC without any automatic labels, secondary side, opt-out, isolated text versions, restore')
+  await p.close()
+}
+async function checkSpotifyDuet() {
+  const p=await surface('player',1280,720,true,'words')
+  const track={artist:'Lady Gaga',title:'Die With A Smile',album:'MAYHEM',duration:239.668,position:39.915}
+  await p.evaluate(async track=>{
+    const {artist,title,album}=track
+    const key='song:'+JSON.stringify([artist,title,album])
+    const song={artist,title,album,duration:240}
+    const recording={id:38798955,title,artist,duration:239}
+    const text=['00:09.2','00:29.4','00:44.8','01:25','01:46.9','02:02.3','03:10.9','03:47.3']
+      .map((time,i)=>'['+time+']Test '+i).join('\n')
+    localStorage.setItem('lrclib:'+key,JSON.stringify({text,recording,source:'LRCLIB',priority:'words',duration:240,searchVersion:2,checkedAt:Date.now()}))
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([song,recording,text,'',false])))
+    const old='duet:1:'+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
+    localStorage.setItem(old,JSON.stringify({result:null,until:Date.now()+86400000}))
+  },track)
+  await setTrack(p,track)
+  await btn(p,'Включить поиск').click()
+  await p.locator('.current [data-voice=right]').waitFor()
+  await btn(p,'Настройки плеера').click()
+  const menu=btn(p,'Duet Mode')
+  assert.equal(await menu.locator('small').textContent(),'Активен')
+  assert(await menu.evaluate(b=>b.getBoundingClientRect().bottom<=b.parentElement.getBoundingClientRect().bottom))
+  await p.keyboard.press('Escape')
+  for (const [position,side] of [[85.4,'left'],[107,'center'],[10,'right']]) {
+    await setTrack(p,{...track,position})
+    await p.locator('.current [data-voice='+side+']').waitFor()
+  }
+  await p.close()
+  console.log('PASS Spotify MAYHEM edition, cached negative result upgrade, status and seek')
+}
 async function checkDuetNetwork() {
   const p=await surface('player',1280,800,true,'lines')
-  const track={artist:'Река и море & Анна',title:'Над водой'}
+  // Both the service and the AMLL index credit one artist. Only the TTML
+  // itself identifies the guest, including an explicitly marked backing part.
+  const track={artist:'Река и море',title:'Над водой'}
   const record={trackName:track.title,artistName:track.artist,duration:96,id:77,
     syncedLyrics:'[00:04]Свет\n[00:25]<00:25>Берег <00:26>реки\n[00:31]Окна\n[00:31]Эхо'}
   const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'}
   const requests=[]
-  const id='12345-456-12345678.ttml'
-  const index={metadata:[['artists',['Река и море','Анна']],['musicName',[track.title]]],rawLyricFile:id}
+  const id='12345-456,789-aDd3kjN5.ttml'
+  const index={metadata:[['artists',[track.artist]],['musicName',[track.title]]],rawLyricFile:id}
   const xml='<tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><head><metadata>'+
     '<ttm:agent xml:id="v1"><ttm:name>Река и море</ttm:name></ttm:agent>'+
     '<ttm:agent xml:id="v2"><ttm:name>Анна</ttm:name></ttm:agent></metadata></head><body>'+
@@ -346,7 +479,7 @@ async function checkDuetNetwork() {
   assert.equal(requests.length,2)
   // Hold a second recording's response while the service changes. Its
   // annotation must never reach the new track or overwrite the old cache.
-  const delayed = {...track,album:'Radio'}
+  const delayed = {...track,album:'Radio',artist:'Река и море & Анна'}
   record.id=78
   let release
   const hold = new Promise(resolve=>{ release=resolve })
@@ -363,7 +496,88 @@ async function checkDuetNetwork() {
   await p.waitForFunction(()=>document.querySelector('.record-label strong')?.textContent==='Соло')
   assert.equal(await p.locator('[data-voice]').count(),0)
   await p.close()
-  console.log('PASS opt-in AMLL, actual worker, TTML, post-processing cache, line priority')
+  console.log('PASS one artist across service, LRCLIB and AMLL, actual worker, TTML, post-processing cache, line priority')
+}
+async function checkCompanionSearch() {
+  const p=await surface('player',1280,800,true,'words')
+  const track={artist:'Река',title:'Зима',album:'Сезоны',duration:96}
+  const record={trackName:track.title,artistName:track.artist,duration:108,id:638,
+    syncedLyrics:'[00:04]Свет\n[00:25]<00:25>Берег <00:26>реки\n[00:31]Окна'}
+  const collaboration={...record,artistName:'Река & Анна',id:639}
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'}
+  const log=[]
+  await p.route('https://lrclib.net/**',route=>{
+    const url=new URL(route.request().url())
+    log.push(url.pathname)
+    if(url.pathname==='/api/search')return route.fulfill({headers,json:[
+      {...collaboration,id:640,plainLyrics:'[Куплет: Анна]\nДалеко за горизонтом\n[Припев: Река]\nУтро'},
+      {...collaboration,plainLyrics:'[Река]\nСвет\n[Анна]\nБерег\nреки!\n[Обе]\nОкна'}]})
+    return route.fulfill({headers,json:[record]})
+  })
+  await setTrack(p,track)
+  await btn(p,'Включить поиск').click()
+  await p.locator('.current [data-voice=right]').waitFor()
+  assert.equal(await p.locator('.current .singing').count(),1)
+  await setTrack(p,{...track,position:31.5})
+  await p.locator('.current [data-voice=center]').waitFor()
+  assert.deepEqual(log,['/api/v2/search','/api/search'])
+  await btn(p,'Настройки плеера').click()
+  await btn(p,'Duet Mode').click()
+  await p.getByText('Источник партий · LRCLIB').waitFor()
+  await btn(p,'Выключено').click()
+  await btn(p,'Автоматически').click()
+  await p.locator('.current [data-voice=center]').waitFor()
+  assert.equal(log.length,2)
+  await btn(p,'Выключено').click()
+  const expired=await p.evaluate(()=>{
+    const key=JSON.parse(localStorage.getItem('duet-recent'))[0]
+    const entry=JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key,JSON.stringify({...entry,until:1}))
+    return key
+  })
+  // Keep the validated layout through an unsuccessful background refresh.
+  await p.route('https://lrclib.net/api/search?*',r=>r.fulfill({headers,body:'unavailable'}))
+  await btn(p,'Автоматически').click()
+  await p.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).until>Date.now(),expired)
+  await p.locator('.current [data-voice=center]').waitFor()
+  assert.equal(log.length,2)
+  await p.close()
+  console.log('PASS Spotify crossfade, alternate edition, word sync, role cache and failed refresh')
+}
+async function checkSingleCredit() {
+  const p=await surface('player',1280,800,true,'words')
+  const track={artist:'GSPD',title:'Никому не говори!',album:'MYЗЛО',duration:173.634,position:30}
+  const record={id:1023685,artist:track.artist,title:track.title,duration:186}
+  const text=['00:06.7','00:26.9','00:45.4','00:51.7','01:16.2','01:44.3','02:12.2','02:30.7','02:37']
+    .map((time,i)=>'['+time+']<'+time+'>Test '+i).join('\n')
+  await p.evaluate(async ({track,record,text})=>{
+    const {artist,title,album,source='Spotify.exe'}=track
+    const key='song:'+JSON.stringify([artist,title,album])
+    const song={artist,title,album,duration:174,source}
+    localStorage.setItem('lrclib:'+key,JSON.stringify({text,recording:record,source:'LRCLIB',priority:'words',duration:174,searchVersion:2,checkedAt:Date.now()}))
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([song,record,text,'',true,false])))
+    const old='duet:5:'+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
+    const rows=[null,'right','right','left','left','left','right','right',null].map((side,i)=>
+      [side && {side,name:i===3?'GSPD':undefined}])
+    localStorage.setItem(old,JSON.stringify({result:{rows,multiple:false,source:'Проверенные партии'},until:Date.now()+86400000}))
+  },{track,record,text})
+  const calls=[]
+  await p.route('https://lrclib.net/**',route=>{calls.push(route.request().url());return route.abort()})
+  await setTrack(p,track)
+  await btn(p,'Включить поиск').click()
+  await p.locator('.current [data-voice=right]').waitFor()
+  await btn(p,'Настройки плеера').click()
+  await btn(p,'Duet Mode').click()
+  await p.getByRole('switch',{name:'Имена при смене партии'}).click()
+  await p.keyboard.press('Escape')
+  for (const [position,index,side,label] of [[30,1,'right','DEAD BLONDE'],[52,3,'right','DEAD BLONDE'],[105,5,'left','GSPD'],[134,6,'right','DEAD BLONDE'],[52,3,'right','DEAD BLONDE']]) {
+    await setTrack(p,{...track,position})
+    await p.locator('.current [data-voice='+side+'] .singing').filter({hasText:'Test '+index}).waitFor()
+    assert.equal(await p.locator('.current .vocal-name').textContent(),label)
+  }
+  assert.deepEqual(calls,[])
+  await p.close()
+  console.log('PASS GSPD, corrected cached role, verse labels, seek and offline reuse')
 }
 async function checkTranslations() {
   const p=await surface('player',1280,800,true,'words')
@@ -698,7 +912,12 @@ async function checkMiniGlass(driver, webgl) {
 }
 try {
   await checkDuet()
+  await checkDuetEditor()
+  await checkUnmarkedEditor()
+  await checkSpotifyDuet()
   await checkDuetNetwork()
+  await checkCompanionSearch()
+  await checkSingleCredit()
   await checkTranslations()
   await checkMiniGlass(browser,false)
   const gpu=await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']})
