@@ -191,14 +191,17 @@ export function MusicWidget({inert, prefs, backdrop}: {inert: boolean; prefs: Wi
 export function MusicOptions({p, update}: { p: Widget; update: Update }) {
   return <section className="music-options">
     <div className="row">
+      <div>
+        <h2>Полноэкранный плеер</h2>
+        <p>Включите музыку в приложении или браузере и нажмите на обложку.</p>
+      </div>
       <button className="pill" onClick={openPlayer}><Maximize2/>Открыть плеер</button>
-      <Toggle label="Искать текст в LRCLIB" on={!!p.onlineLyrics}
-        change={onlineLyrics => update('music', {onlineLyrics})}/>
     </div>
-    <p>Запустите музыку в приложении или браузере. Нажмите на обложку, чтобы открыть плеер на весь экран.</p>
-    <p>При поиске текста в LRCLIB отправляются название и исполнитель. Свой файл LRC или TXT можно открыть в меню плеера.</p>
+    <Toggle label="Искать текст в LRCLIB" on={!!p.onlineLyrics}
+      change={onlineLyrics => update('music', {onlineLyrics})}/>
+    <p>В LRCLIB передаются название трека и имя исполнителя. Файлы LRC и TXT можно открыть в меню плеера.</p>
     <Toggle label="Крупные обложки из сети" on={!!p.onlineArt} change={onlineArt => update('music', {onlineArt})}/>
-    <p>Полноэкранный плеер ищет обложку по названию трека и исполнителю сначала в iTunes, затем при необходимости в Deezer.</p>
+    <p>Плеер ищет обложку по названию трека и исполнителю в iTunes. Если её там нет, проверяет Deezer.</p>
   </section>
 }
 

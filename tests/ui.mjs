@@ -117,6 +117,12 @@ for (const mobile of [false, true]) {
   await button('Flip').focus()
   await p.keyboard.press('Enter')
   await p.locator('.preview .Flip').waitFor()
+  await hit(button('Плеер'))
+  const options = p.locator('.music-options')
+  const edges = await options.getByRole('switch').evaluateAll(items => items.map(e => e.getBoundingClientRect().right))
+  assert.equal(edges.length, 2)
+  assert.equal(edges[0], edges[1])
+  assert(await options.evaluate(e => e.scrollWidth === e.clientWidth))
   console.log('PASS', mobile)
   await b.close()
 }
