@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useMemo, useRef, useLayoutEffect, memo } from 'react'
+import { Fragment, useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, memo } from 'react'
 import { FileUp, RotateCcw, Music2, ArrowDownToLine, LoaderCircle, Search } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
 import { artistCredits, fetchLyrics, lineAt, parseLyrics, type LyricsPriority, type Sheet, type RecordingInfo, type Part } from './lyrics'
@@ -7,6 +7,7 @@ import type { Layout, Voice } from './duet'
 import { translateLyrics, type TranslationLanguage, type Translations } from './translations'
 import { sampleLyrics, type Playback } from './media'
 import { report } from './model'
+import { prefersReducedMotion } from './playerPlatform'
 
 const read = (key: string) => {
   try { return localStorage.getItem(key) || '' } catch { return '' }
@@ -183,28 +184,37 @@ function useTranslations(sheet: Sheet, language: TranslationLanguage, active: nu
 }
 
 type DuetProps = {layout?: Layout | null; swap: boolean; names: boolean}
-const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump, language, translations, layout, swap, names}: {
-  sheet: Sheet; active: number; word: string; browsing: boolean; canSeek: boolean; jump: (at: number) => void
+type Timing = { clock: Playback['clock']; offset: number }
+
+// Each active part subscribes to its own word index, including simultaneous
+// vocals. A word change no longer rebuilds the entire list of lyrics.
+function CurrentWords({clock, offset, words, from, to}: Timing & {
+  words: NonNullable<Part['words']>; from: number; to: number
+}) {
+  const position = useSyncExternalStore(clock.subscribe, () => lineAt(words, clock.read() + offset))
+  let end = 0
+  return <>{words.map((w,j) => {
+    const start = end
+    end += w.text.length
+    if (start >= to || end <= from) return null
+    return <span className={j > position ? 'waiting' : j === position ? 'sung singing' : 'sung'} key={j}>
+      {w.text.slice(Math.max(0,from-start),to-start)}
+    </span>
+  })}</>
+}
+
+const Lines = memo(function Lines({sheet, active, clock, offset, browsing, canSeek, jump, language, translations, layout, swap, names}: {
+  sheet: Sheet; active: number; browsing: boolean; canSeek: boolean; jump: (at: number) => void
   language: TranslationLanguage; translations?: Translations
-} & DuetProps) {
+} & DuetProps & Timing) {
   function translation(text: string) {
     const value = translations?.get(text)
     return value && <span className="line-translation" lang={language}>({value})</span>
   }
-  const positions = word.split(',').map(Number)
-  function original(part: Part, current: boolean, index: number, from=0, to=part.text.length) {
+  function original(part: Part, current: boolean, from=0, to=part.text.length) {
     if (!part.text) return <span aria-label="Проигрыш" className="interlude">•••</span>
     if (!current || !part.words) return part.text.slice(from,to)
-    const position = positions[index]
-    let offset = 0
-    return part.words.map((w,j)=>{
-      const start = offset
-      offset += w.text.length
-      if (start>=to || offset<=from) return null
-      return <span className={j > position ? 'waiting' : j === position ? 'sung singing' : 'sung'} key={j}>
-        {w.text.slice(Math.max(0,from-start),to-start)}
-      </span>
-    })
+    return <CurrentWords clock={clock} offset={offset} words={part.words} from={from} to={to}/>
   }
   function verse(voice: Voice | null | undefined, simultaneous:boolean, body:React.ReactNode) {
     const side = !voice?.side ? (layout ? 'center' : undefined) : !swap || voice.side==='center' ? voice.side : voice.side==='right' ? 'left' : 'right'
@@ -226,10 +236,10 @@ const Lines = memo(function Lines({sheet, active, word, browsing, canSeek, jump,
         const voice = voices?.[j]
         const echo = voice?.echo
         const reply = echo && !echo.voice.backing
-        const body = <>{original(part,current,j,0,echo?.start)}{!reply && translation(part.text)}</>
+        const body = <>{original(part,current,0,echo?.start)}{!reply && translation(part.text)}</>
         return <Fragment key={j}>
           {l.parts || (voices && part.text) ? verse(voice,!!l.parts || !!echo,body) : body}
-          {echo && verse(echo.voice,true,original(part,current,j,echo.start))}
+          {echo && verse(echo.voice,true,original(part,current,echo.start))}
           {reply && translation(part.text)}
         </Fragment>
       })}
@@ -245,18 +255,15 @@ export function SongText({ lyrics, player, full, language, layout, swap, names }
   lyrics: Lyrics; player: Playback; full: boolean; language: TranslationLanguage
 } & DuetProps) {
   const { sheet, offset } = lyrics
-  const { media, now, act } = player
+  const { media, act, clock } = player
   const viewport = useRef<HTMLDivElement>(null)
   const lastView = useRef(full)
   const [browsing, browse] = useState(false)
   const timer = useRef(0)
   const auto = sheet.timed && !!media?.duration
-  const active = auto ? lineAt(sheet.lines, now + offset) : -1
+  const active = useSyncExternalStore(clock.subscribe, () => auto ? lineAt(sheet.lines, clock.read() + offset) : -1)
   const translations = useTranslations(sheet, language, active)
   const lastTranslations = useRef(translations)
-  const cue = sheet.lines[active]
-  // Only trigger a render when a word actually changes, including in overlapping parts.
-  const word = cue ? (cue.parts ?? [cue]).map(p=>p.words ? lineAt(p.words,now+offset) : -1).join(',') : ''
   const previous = useRef({layout,names})
   const action = useRef(act)
   action.current = act
@@ -286,7 +293,7 @@ export function SongText({ lyrics, player, full, language, layout, swap, names }
       const current = box.children[Math.max(0,active)] as HTMLElement
       if (!current) return
       const top = current.offsetTop + current.offsetHeight / 2 - box.clientHeight * (full ? .5 : .46)
-      const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      const animate = smooth && !prefersReducedMotion() &&
         Math.abs(box.scrollTop - top) < box.clientHeight * 1.15
       box.scrollTo({top, behavior: animate ? 'smooth' : 'instant'})
     }
@@ -306,7 +313,7 @@ export function SongText({ lyrics, player, full, language, layout, swap, names }
       tabIndex={0} onWheel={manual} onTouchMove={manual} onKeyDown={e => {
         if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End','Tab'].includes(e.key)) manual()
       }}>
-      <Lines sheet={sheet} active={active} word={word} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}
+      <Lines sheet={sheet} active={active} clock={clock} offset={offset} browsing={browsing} canSeek={!!media?.can.seek} jump={jump}
         language={language} translations={translations} layout={layout} swap={swap} names={names}/>
     </div>
     {browsing && <LiquidGlass as="button" surface="action" className="follow" onClick={() => browse(false)}>

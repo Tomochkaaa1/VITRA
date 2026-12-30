@@ -1692,6 +1692,9 @@ void main() {
 `
 
 function createEngine(): GlassEngine | null {
+  // The Android host can cap the resolution of the glass texture independently
+  // of text, icons and the cover, which still render at the device pixel ratio.
+  const maxDpr = Number(document.documentElement.dataset.glassMaxDpr) || 2
   const glCanvas = document.createElement('canvas')
   const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
   if (!gl) return null
@@ -2659,7 +2662,7 @@ function createEngine(): GlassEngine | null {
       st.width = `${m.width}px`
       st.height = `${m.height}px`
     }
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr)
     const devW = Math.max(2, Math.round(m.width * dpr))
     const devH = Math.max(2, Math.round(m.height * dpr))
     if (v.canvas.width !== devW || v.canvas.height !== devH) {

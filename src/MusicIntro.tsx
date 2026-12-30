@@ -4,7 +4,7 @@ import { LiquidGlass } from './LiquidGlass'
 import { Slider } from './Controls'
 import { LyricsChoices } from './LyricsSetup'
 import { openAccess, openService, services } from './Streaming'
-import { android } from './playerPlatform'
+import { android, prefersReducedMotion as still } from './playerPlatform'
 import { afterSave, defaultPlayerGlass, type MusicStep, type Update, type Widget } from './model'
 import type { Playback } from './media'
 import type { Sheet } from './lyrics'
@@ -13,7 +13,6 @@ import './music-intro.css'
 
 type Screen = Exclude<MusicStep, 'done'>
 const stageNumber = {welcome:1, service:2, listen:2, lyrics:3, style:4, ready:5}
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const sources = ['spotify','yandex','apple','vk','youtube'].map(id => services.find(s => s.id === id)!)
 
 const Progress = memo(function Progress({index}: {index: number}) {

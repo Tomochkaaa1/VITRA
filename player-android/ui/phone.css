@@ -2,16 +2,32 @@ html,body,#root { height:100%; overflow:hidden; overscroll-behavior:none; -webki
 button,input[type=range] { touch-action:manipulation }
 .music-stage .text-menu { overscroll-behavior:contain; scrollbar-width:thin }
 .music-stage .text-menu > button,.music-stage .text-menu .toggle label { min-height:44px }
+/* The glass switch canvas includes transparent margins for its shadow.
+   Keep those margins out of the menu's horizontal scroll area. */
+.music-stage .text-menu .toggle { overflow-x:clip; margin-inline:-12px; padding-inline:12px }
+.music-stage .text-menu .toggle label span { white-space:normal }
 .music-stage .player-options button { min-height:39px }
 .android-font { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
 .android-font select { padding:9px; background:#fff1; border-radius:12px }
 .music-stage .vol-simple .volume-slider, .music-stage .position input { touch-action:none }
 .music-stage .intro-scroll,.music-stage .text-prompt,.music-stage .text-menu,.music-stage dialog { scrollbar-width:none }
 .music-stage .music-access p { font-size:16px; max-width:32ch }
-/* Keep the foreground cover sharp. Blur a smaller layer behind it on slow GPUs. */
-html[data-glass-renderer=css] .atmosphere img {
+/* Blur a quarter-size copy at a quarter of the radius. The foreground
+   cover stays at full resolution and the apparent blur stays at 8vw. */
+.music-stage .atmosphere img {
   width:25%; height:25%; margin:auto; scale:4; filter:blur(2vw) saturate(1.38)
 }
+html[data-reduced-motion] .music-stage,
+html[data-reduced-motion] .music-stage *,
+html[data-reduced-motion] .music-stage::before,
+html[data-reduced-motion] .music-stage *::before,
+html[data-reduced-motion] .music-stage *::after,
+html[data-reduced-motion] dialog::backdrop {
+  animation:none!important; transition:none!important; scroll-behavior:auto!important
+}
+html[data-reduced-motion] .verse .song-line { filter:none; transform:none }
+html[data-reduced-motion] .music-stage .text-menu { backdrop-filter:blur(6px) }
+html[data-reduced-motion] .playback .transport button:enabled:active { transform:none }
 /* The full-screen SVG has two large Gaussian filters. Preserve its palette
    without rasterizing them on phones with a slow software renderer. */
 html[data-glass-renderer=css] .music-stage {

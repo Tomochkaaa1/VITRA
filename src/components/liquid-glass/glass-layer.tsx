@@ -42,7 +42,7 @@
 // and bends what really lies behind it. COPY VERBATIM.
 // MIT — https://github.com/bilalgursen/liquid-glass
 
-import { isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import {
@@ -464,6 +464,10 @@ export function GlassReveal({ word, shown, keep = false, children }: { word: Rea
   )
 }
 
+// Switching renderer must detach already mounted views without replacing the
+// player or losing input focus, scroll position and the open settings menu.
+export const StaticGlass = createContext(false)
+
 /** The roots whose glass is being followed. */
 const followed = new WeakSet<Element>()
 /**
@@ -524,6 +528,7 @@ export function GlassLayer({
   restHeight,
   optics,
 }: GlassLayerProps) {
+  const staticGlass = useContext(StaticGlass)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   // The droplet mode changes without rebuilding the glass, so the change itself animates.
   const dropletRef = useRef(droplet)
@@ -560,7 +565,7 @@ export function GlassLayer({
     const canvas = canvasRef.current
     const host = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
-    const engine = disabled ? null : getGlassEngine()
+    const engine = disabled || staticGlass ? null : getGlassEngine()
     if (!canvas || !host || !ctx || !engine) return
 
     const clear = material === 'clear'
@@ -1321,7 +1326,7 @@ export function GlassLayer({
       nodRef.current = null
       unlit()
     }
-  }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, pull])
+  }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, staticGlass, swell, pull])
 
   return (
     <>

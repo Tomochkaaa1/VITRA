@@ -49,6 +49,7 @@ export type Widget = Box & {
   playerGlass?: typeof defaultPlayerGlass
   playerIsland?: typeof defaultPlayerIsland
   volumeStyle?: 'simple' | 'compact'
+  reducedMotion?: boolean
 }
 export type Display = {
   id: string; number: number; scale: number

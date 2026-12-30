@@ -8,6 +8,8 @@ declare global {
 }
 
 export const android = location.origin === 'https://appassets.androidplatform.net' && !!window.VitraAndroid
+export const prefersReducedMotion = () => document.documentElement.hasAttribute('data-reduced-motion') ||
+  matchMedia('(prefers-reduced-motion: reduce)').matches
 const pending = new Map<number, (ok: boolean, value: unknown) => void>()
 let serial = 0
 

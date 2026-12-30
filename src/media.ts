@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { android, invoke } from './playerPlatform'
 import { native, report } from './model'
 import { useArtwork } from './artwork'
@@ -46,13 +46,39 @@ function position(s: Snapshot) {
   return Math.min(s.duration, Math.max(0, pos))
 }
 
-export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true) {
+// Only the seek bar and the lyrics subscribe to playback ticks. Menus, artwork,
+// glass and the metadata/duet hooks don't need to render at the clock rate.
+function playbackClock() {
+  let time = 0
+  const listeners = new Set<() => void>()
+  return {
+    read: () => time,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(next: number) {
+      if (time === next) return
+      time = next
+      listeners.forEach(listener => listener())
+    },
+  }
+}
+
+export function usePlaybackTime({clock, reducedMotion, media}: Playback) {
+  // Limit only the moving slider. Keep the original precision for lyrics,
+  // paused positions, keyboard seeks and the duet editor.
+  return useSyncExternalStore(clock.subscribe, () => reducedMotion && media?.playing
+    ? Math.floor(clock.read() * 4) / 4 : clock.read())
+}
+
+export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true, reducedMotion = false) {
   const fake = example || (!native && !android)
   // An outstanding first read should not flash the idle screen over a loaded track.
   const [snapshot, setMedia] = useState<Snapshot | null>()
   const media = snapshot ?? null
   const [error, setError] = useState(false)
-  const [now, setNow] = useState(0)
+  const [clock] = useState(playbackClock)
   const refresh = useRef<() => Promise<void>>(async () => {})
   const busy = useRef<Action | null>(null)
   const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album, media.trackId, media.isrc, media.artists, media.albumArtist]) : ''
@@ -106,19 +132,29 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   const artwork = useArtwork(media, identity, fake, full && onlineArt)
 
   useEffect(() => {
-    if (!media) { setNow(0); return }
+    if (!media) { clock.set(0); return }
     const tick = () => {
       const t = position(media)
-      setNow(t)
+      clock.set(t)
       if (fake && t >= media.duration && media.playing)
         setMedia({ ...media, stamp: performance.now(), position: 0 })
     }
-    tick()
-    if (media.playing && media.duration && !inert && runClock) {
-      const timer = setInterval(tick, full ? 90 : 400)
-      return () => clearInterval(timer)
+    let timer = 0
+    const sync = () => {
+      clearInterval(timer)
+      if (android && document.hidden) return
+      tick()
+      if (media.playing && media.duration && !inert && runClock) {
+        timer = window.setInterval(tick, full ? 90 : 400)
+      }
     }
-  }, [media, fake, full, inert, runClock])
+    sync()
+    if (android) document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [clock, media, fake, full, inert, runClock])
 
   async function act(action: Action, at?: number) {
     if (!media?.can[action] || busy.current) return
@@ -131,7 +167,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     if (action === 'seek') {
       // Rebase the local clock so its next tick can't undo the preview while Windows responds.
       setMedia({ ...media, position: next, stamp: performance.now() })
-      setNow(next)
+      clock.set(next)
     }
     try {
       await invoke('media_action', { action, source: media.source, at: action === 'seek' ? next : at })
@@ -145,7 +181,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
         'Приложение не выполнило команду. Проверьте активный плеер Windows.')
     } finally { busy.current = null }
   }
-  return { media, pending:snapshot === undefined, ...artwork, error, now, act, identity, fake,
+  return { media, pending:snapshot === undefined, ...artwork, error, clock, reducedMotion, act, identity, fake,
     refresh: () => refresh.current() }
 }
 export type Playback = ReturnType<typeof useMedia>

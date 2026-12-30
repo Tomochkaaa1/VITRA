@@ -1,4 +1,5 @@
-import { createElement, memo, useId, useLayoutEffect, useRef, type ComponentPropsWithRef } from 'react'
+import { createElement, memo, useContext, useId, useLayoutEffect, useRef, type ComponentPropsWithRef } from 'react'
+import { StaticGlass } from './components/liquid-glass/glass-layer'
 import { GlassButton, type GlassButtonProps } from './components/liquid-glass/glass-button'
 import { GlassButtonGroup, type GlassButtonGroupProps } from './components/liquid-glass/glass-button-group'
 
@@ -44,12 +45,14 @@ function bevelMap(width: number, height: number, radius: number) {
 }
 
 const Refraction = memo(function Refraction({ interactive }: { interactive: boolean }) {
+  const staticGlass = useContext(StaticGlass)
   const id = 'liquid-' + useId()
   const optics = useRef<HTMLElement>(null)
   const reflection = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const node = optics.current!
     const host = node.parentElement!
+    if (staticGlass) return
     const image = node.querySelector('feImage')!
     const bend = node.querySelector('feDisplacementMap')!
     const solid = matchMedia('(prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active)')
@@ -95,13 +98,15 @@ const Refraction = memo(function Refraction({ interactive }: { interactive: bool
     }
     if (interactive) host.addEventListener('pointermove', move, { passive:true })
     return () => {
+      host.style.removeProperty('--liquid-bend')
       resize.disconnect()
       solid.removeEventListener('change', observe)
       cancelAnimationFrame(frame)
       host.removeEventListener('pointermove', move)
     }
-  }, [id, interactive])
+  }, [id, interactive, staticGlass])
 
+  if (staticGlass) return <i ref={optics} className="liquid-optics" aria-hidden="true"/>
   return <i ref={optics} className="liquid-optics" aria-hidden="true">
     <svg focusable="false" width="0" height="0"><defs>
       <filter id={id} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">

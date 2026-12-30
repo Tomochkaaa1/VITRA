@@ -801,17 +801,18 @@ async function createRuntime() {
     last = now
     const mixTarget = pointer.active ? 1 : 0
     const mixBefore = pointer.mix
-    pointer.mix = reducedMotion.matches ? mixTarget : pointer.mix + (mixTarget - pointer.mix) * Math.min(1, dt * 6)
+    const still = reducedMotion.matches || document.documentElement.hasAttribute('data-reduced-motion')
+    pointer.mix = still ? mixTarget : pointer.mix + (mixTarget - pointer.mix) * Math.min(1, dt * 6)
     if (Math.abs(pointer.mix - mixTarget) < 0.002) pointer.mix = mixTarget
     const relight = pointer.moved || pointer.mix !== mixBefore
     pointer.moved = false
     let running = pointer.mix !== mixTarget
     for (const v of views) {
       const spec = v.spec()
-      const moving = spec.step?.(dt, reducedMotion.matches) ?? false
+      const moving = spec.step?.(dt, still) ?? false
       if (moving) running = true
       if (!v.visible) continue
-      const lit = pointerLight(v, spec, dt, reducedMotion.matches)
+      const lit = pointerLight(v, spec, dt, still)
       if (lit.moving) running = true
       if (moving || v.dirty || spec.alwaysRender) {
         const refresh = v.dirty

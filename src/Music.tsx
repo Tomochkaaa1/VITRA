@@ -17,7 +17,7 @@ import '@fontsource/rubik/700.css'
 import '@fontsource/rubik/800.css'
 import { Slider, Toggle } from './Controls'
 import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, playerFont, report, type Config, type Update, type Widget } from './model'
-import { useMedia, appName, openPlayer, type Action, type Playback } from './media'
+import { useMedia, usePlaybackTime, appName, openPlayer, type Action, type Playback } from './media'
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
@@ -108,7 +108,8 @@ function Transport({player, compact = false}: {player: Playback; compact?: boole
 }
 
 function Position({player, compact = false, inert = false}: {player: Playback; compact?: boolean; inert?: boolean}) {
-  const {media, now, act} = player
+  const {media, act} = player
+  const now = usePlaybackTime(player)
   const [preview, scrub] = useState<number | null>(null)
   const [hover, hint] = useState<number | null>(null)
   const [total, showTotal] = useState(false)
@@ -145,7 +146,7 @@ function Position({player, compact = false, inert = false}: {player: Playback; c
         hint(Math.max(0, Math.min(1,(e.clientX-box.left)/box.width)) * duration)
       }}
       onPointerLeave={() => hint(null)}
-      onChange={e => drag.current !== null ? scrub(+e.target.value) : void act('seek', +e.target.value)}
+      onInput={e => drag.current !== null ? scrub(+e.currentTarget.value) : void act('seek', +e.currentTarget.value)}
       onKeyDown={e => {
         if (['ArrowLeft','ArrowRight'].includes(e.key)) {
           e.preventDefault()
@@ -266,7 +267,7 @@ function Keyboard({player, close, menu, hide, full, toggle}: {
         e.preventDefault()
         const forward = e.key === 'ArrowRight'
         if (e.shiftKey) void player.act(forward ? 'next' : 'previous')
-        else void player.act('seek', player.now + (forward ? 5 : -5))
+        else void player.act('seek', player.clock.read() + (forward ? 5 : -5))
       }
     }
     window.addEventListener('keydown', key)
@@ -322,7 +323,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const volumeStyle = config.music.volumeStyle === 'compact' ? 'compact' : 'simple'
   const setGlass = (patch: Partial<Panel>) => update('music',{playerGlass:{...glass,...patch}})
   const setIsland = (patch: Partial<typeof defaultPlayerIsland>) => update('music',{playerIsland:{...island,...patch}})
-  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style')
+  const reducedMotion = android && !!config.music.reducedMotion
+  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style', reducedMotion)
   const player = waitForPlay && !session.media?.playing && !example ? {...session, media:null} : session
   useEffect(() => { if (session.media?.playing && !session.fake) wait(false) },[session.media?.playing, session.fake])
   const {media, cover, error, fake, art} = player
@@ -353,7 +355,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     !visible || fake || !lyrics.text ? 'Авто' : 'Нет разметки'
   const vocalFile = useRef<HTMLInputElement>(null)
   const editorPosition = useRef(0)
-  const {stage, full, toggle} = useLyricsView(!intro && visible && !!media)
+  const {stage, full, toggle} = useLyricsView(!intro && visible && !!media, reducedMotion)
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
     if (!canFocus) return
@@ -508,7 +510,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <p role="status">{duet.pending ? 'Проверяем разметку…' : duet.layout ? 'Источник партий · '+duet.layout.source :
                 duet.custom ? 'Не удалось сопоставить партии. Попробуйте другой файл.' : 'Для этой записи нет подтверждённых партий.'}</p>
               <button className="duet-file" data-surface="edit" disabled={!duet.edit} onClick={()=>{
-                editorPosition.current=player.now+lyrics.offset
+                editorPosition.current=player.clock.read()+lyrics.offset
                 more('edit')
               }}>
                 <UsersRound/>Исправить партии<ChevronRight/>
@@ -553,6 +555,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <Music2/>Стриминговый сервис<small>{service?.name || 'Выбрать'}</small><ChevronRight/>
             </button>}
             {android && <>
+              <Toggle label="Меньше анимаций" on={reducedMotion} change={reducedMotion => update('music',{reducedMotion})}/>
               <button data-surface="widget" className="open-panel-settings" onClick={() => more('widget')}><Music2/>Виджет и шрифт<ChevronRight/></button>
               <button onClick={openAccess}><SlidersHorizontal/>Доступ к музыке</button>
             </>}

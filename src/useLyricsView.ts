@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { followGlass } from './components/liquid-glass/glass-layer'
+import { prefersReducedMotion } from './playerPlatform'
 
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const cx = (r: DOMRect) => r.left + r.width / 2
 const cy = (r: DOMRect) => r.top + r.height / 2
 const move = {duration:680, easing:'cubic-bezier(.33,.04,.16,1)'}
@@ -23,39 +23,39 @@ function nearby(box: HTMLElement) {
   return result
 }
 
-function capture(stage: HTMLElement) {
+function capture(stage: HTMLElement, animate: boolean) {
   const box = stage.querySelector<HTMLElement>('.verse')
   const parts = stage.querySelectorAll<HTMLElement>('.sleeve,.record-label,.playback-glass,.position,.playback .transport,.volume-control,.song-text')
   const rects = new Map<HTMLElement,DOMRect>()
-  parts.forEach(el => rects.set(el,el.getBoundingClientRect()))
+  if (animate) parts.forEach(el => rects.set(el,el.getBoundingClientRect()))
   let anchor: HTMLElement | undefined
   let fraction = 0
-  if (box) {
+  if (box && (animate || !box.classList.contains('tracking'))) {
     const rows = nearby(box)
     if (!box.classList.contains('tracking')) {
       const middle = box.scrollTop + box.clientHeight / 2
       anchor = rows.find(row => row.offsetTop + row.offsetHeight >= middle)
       if (anchor) fraction = (middle - anchor.offsetTop) / anchor.offsetHeight
     }
-    for (const row of rows) {
+    if (animate) for (const row of rows) {
       const content = row.firstElementChild as HTMLElement
       rects.set(content,content.getBoundingClientRect())
     }
   }
   const seek = stage.querySelector('.position')
-  return { rects, box, anchor, fraction, seekOpacity:seek ? getComputedStyle(seek).opacity : '1' }
+  return { rects, box, anchor, fraction, seekOpacity:animate && seek ? getComputedStyle(seek).opacity : '1' }
 }
 
 // Move the existing DOM nodes between layouts. The live seek slider, scroll position
 // and word highlighting never need a second player or a screenshot of the old view.
-export function useLyricsView(available: boolean) {
+export function useLyricsView(available: boolean, reducedMotion: boolean) {
   const stage = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   const before = useRef<ReturnType<typeof capture> | null>(null)
   const motions = useRef<Animation[]>([])
   function toggle() {
     if (!stage.current || !available) return
-    before.current = capture(stage.current)
+    before.current = capture(stage.current, !prefersReducedMotion())
     setFull(!full)
   }
   useLayoutEffect(() => {
@@ -71,7 +71,7 @@ export function useLyricsView(available: boolean) {
       box.scrollTop = anchor.offsetTop + anchor.offsetHeight * fraction - box.clientHeight / 2
     }
     followGlass(root)
-    if (reduced()) return
+    if (prefersReducedMotion()) return
 
     // Measure both layouts before starting the first animation. If the user reverses
     // mid-flight, the previous capture already contains the in-flight positions.
@@ -133,6 +133,6 @@ export function useLyricsView(available: boolean) {
       }
       motions.current.push(el.animate(frames, move))
     }
-  }, [full,available])
+  }, [full,available,reducedMotion])
   return {stage, full, toggle}
 }
