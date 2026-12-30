@@ -129,7 +129,7 @@ function Preview({ id, p, wall, update }: { id: Id; p: Widget; wall: number; upd
         if (open) {
           menu(false)
           button.current?.focus()
-        } else {
+        } else if (big) {
           expand(false)
           full.current?.focus()
         }
@@ -137,7 +137,7 @@ function Preview({ id, p, wall, update }: { id: Id; p: Widget; wall: number; upd
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [open])
+  }, [open, big])
   const base = defaults(id)
   const factor = Math.sqrt(p.w / base.w)
   const ratio = p.w / p.h
@@ -242,11 +242,6 @@ function Gallery({
                   >
                     <div className={'sample sample-' + face}>
                       <Clock mini p={{ ...p, face }} />
-                      {p.face === face && (
-                        <i>
-                          <Check size={13} strokeWidth={3} />
-                        </i>
-                      )}
                     </div>
                     {face}
                   </button>
@@ -254,7 +249,7 @@ function Gallery({
               </div>
               <div className="clock-settings">
                 {p.face !== 'Prism' && (
-                  <Toggle label="Показывать дату" on={p.date} change={(date) => edit({ date })} />
+                  <Toggle label="Дата" on={p.date} change={(date) => edit({ date })} />
                 )}
                 <Toggle label="Секунды" on={p.seconds} change={(seconds) => edit({ seconds })} />
                 {p.face !== 'Analog' && (
@@ -407,6 +402,7 @@ function Desktop({ config, update }: { config: Config; update: Update }) {
             ))}
           </div>
           <div className="group">
+            <h2>Расположение</h2>
             <select aria-label="Виджет" value={id} onChange={(e) => select(e.target.value as Id)}>
               {ids.map((i) => (
                 <option key={i} value={i}>
@@ -523,12 +519,12 @@ function SettingsView() {
         />
         <p>
           {native
-            ? 'При закрытии окна виджеты остаются на рабочем столе. Откройте клиент значком VITRA в трее.'
+            ? 'После закрытия окна виджеты останутся на рабочем столе. Чтобы вернуться к настройкам, нажмите значок VITRA в трее.'
             : 'В браузере работает только предпросмотр. Системные функции доступны в приложении Windows.'}
         </p>
         <div className="group">
           <h2>Заметки Markdown</h2>
-          <p>{dir || 'В браузере заметки хранятся локально.'}</p>
+          <p>{native ? dir : 'В браузере заметки хранятся локально.'}</p>
           {native && (
             <button className="pill" onClick={() => invoke('open_folder').catch(report)}>
               <FolderOpen />
@@ -538,7 +534,7 @@ function SettingsView() {
         </div>
         <div className="group">
           <div className="row">
-            VITRA 0.2.38
+            VITRA 0.2.39
             {native && (
               <button
                 className="pill"

@@ -17,6 +17,21 @@ for (const mobile of [false, true]) {
   const button = (name) => p.getByRole('button', { name, exact: true })
   await p.waitForTimeout(1000)
 
+  if (!mobile) {
+    await p.setViewportSize({ width: 720, height: 520 })
+    const preview = p.locator('.preview')
+    const frame = await preview.boundingBox()
+    const panel = await p.locator('.inspector').boundingBox()
+    assert(frame.x + frame.width <= panel.x && frame.y === panel.y)
+    const size = p.getByRole('slider', { name: 'Размер виджета' })
+    await size.focus()
+    await p.keyboard.press('Escape')
+    assert(await size.evaluate(e => e === document.activeElement))
+    assert.deepEqual(await preview.boundingBox(), frame)
+    assert(await p.locator('.gallery').evaluate(e => e.scrollHeight === e.clientHeight))
+    await p.setViewportSize({ width: 1320, height: 860 })
+  }
+
   const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem('vitra')).clock)
   await hit(button('Prism'))
   await p.locator('.preview .prism-time').waitFor()
