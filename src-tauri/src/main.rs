@@ -236,8 +236,14 @@ async fn drag(
 // The gallery can be closed while the desktop is active. Keep display changes
 // independent of its lifetime and never overwrite a disconnected screen's layout.
 fn watch_displays(app: AppHandle) {
+    let mut wallpaper = desktop::wallpaper_stamp();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(2));
+        let current = desktop::wallpaper_stamp();
+        if current != wallpaper {
+            wallpaper = current;
+            let _ = app.emit("wallpaper-changed", ());
+        }
         // Explorer can reorder the desktop when Win+D is used or it restarts.
         if let Some(player) = app.get_webview_window("widget-music") {
             let _ = desktop::pin_player(&player);

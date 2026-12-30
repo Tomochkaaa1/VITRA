@@ -119,8 +119,7 @@ pub fn place(window: &WebviewWindow, config: &Value) -> Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn wallpaper() -> Result<Response> {
+fn wallpaper_path() -> Option<std::path::PathBuf> {
     let mut buf = [0u16; 32768];
     unsafe {
         SystemParametersInfoW(
@@ -133,8 +132,34 @@ pub fn wallpaper() -> Result<Response> {
     let path =
         String::from_utf16_lossy(&buf[..buf.iter().position(|v| *v == 0).unwrap_or_default()]);
     if path.is_empty() || path.starts_with(r"\\") {
-        return Err("Нет локальных обоев".into());
+        return None;
     }
+    Some(path.into())
+}
+
+fn wallpaper_cache() -> Option<std::path::PathBuf> {
+    let roaming = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
+    Some(roaming.join(r"Microsoft\Windows\Themes\TranscodedWallpaper"))
+}
+
+// Check only metadata in the shared desktop watcher. A new picture can
+// replace the previous file at the same path, including Windows' cache.
+pub fn wallpaper_stamp() -> [(Option<std::path::PathBuf>, Option<std::time::SystemTime>); 2] {
+    [wallpaper_path(), wallpaper_cache()].map(|path| {
+        let modified = path.as_ref().and_then(|p| p.metadata().ok()?.modified().ok());
+        (path, modified)
+    })
+}
+
+#[tauri::command]
+pub fn wallpaper() -> Result<Response> {
+    let path = wallpaper_path().ok_or("Нет локальных обоев")?;
+    read_wallpaper(path).or_else(|error| {
+        read_wallpaper(wallpaper_cache().ok_or(error)?)
+    })
+}
+
+fn read_wallpaper(path: std::path::PathBuf) -> Result<Response> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     if file.metadata().map_err(|e| e.to_string())?.len() > 40_000_000 {
         return Err("Слишком большой файл обоев".into());

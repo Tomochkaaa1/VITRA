@@ -1386,6 +1386,15 @@ option {
 .floating .prism-frost {
   backdrop-filter: none;
 }
+.prism-lens {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
+  .floating .prism-frost { background:#151b27 }
+  .floating .prism-frost > * { display:none }
+}
 .prism-time > svg:not(.prism-defs) {
   filter: drop-shadow(0 1px 2px #12101f38);
 }

@@ -83,6 +83,7 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
     const callbacks=[], listeners={}
     window.patch=payload=>callbacks[listeners.patch]({payload})
+    window.refreshWallpaper=()=>callbacks[listeners['wallpaper-changed']]({payload:null})
     window.__TAURI_INTERNALS__={ metadata:{currentWindow:{label:hash},currentWebview:{label:hash}}, transformCallback:fn=>callbacks.push(fn)-1,
       invoke: async (method,args) => {
         if(method==='plugin:event|listen')return listeners[args.event]=args.handler
@@ -123,8 +124,10 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
           return [{artist,title,album:'Другой альбом',duration,hash:'c'.repeat(32)},
             {artist,title,album,duration,hash:'a'.repeat(32)}]
         }
+        if(method==='read_note')return ''
+        if(method==='memory'||method==='network')return {used:4,total:8,up:1,down:2}
         if(method==='wallpaper'){
-          if(hash!=='music')return new TextEncoder().encode(png).buffer
+          if(!['music','notes','clock','memory','network'].includes(hash))return new TextEncoder().encode(png).buffer
           const wall=new OffscreenCanvas(innerWidth,innerHeight)
           const ctx=wall.getContext('2d')
           for(let x=0;x<innerWidth;x+=12){
@@ -862,6 +865,53 @@ async function checkIntro() {
   requests.length=0
   console.log('PASS music intro, five explicit launches, resume, back, skip, replay, silent and active playback, real cover')
 }
+async function checkDesktopGlass() {
+  for(const id of ['memory','network','notes','clock']){
+    const page=await surface(id,300,164)
+    const patch=changes=>page.evaluate(({id,changes})=>window.patch({id,changes}),{id,changes})
+    await patch({x:0,y:0,w:300,h:164,blur:0,glass:100,transparency:100,panel:true})
+    await page.waitForFunction(()=>document.querySelector('.mini-source')?.naturalWidth===300 &&
+      document.querySelector('.mini-bevel feImage')?.hasAttribute('href'))
+    const compare=async (css,prism=false)=>{
+      const snap=()=>page.screenshot({omitBackground:true,animations:'disabled'})
+      const bent=await snap()
+      const override=await page.addStyleTag({content:css})
+      const flat=await snap()
+      await override.evaluate(el=>el.remove())
+      const changes=await page.evaluate(async ({images,prism})=>{
+        const ctx=new OffscreenCanvas(300,164).getContext('2d')
+        const [a,b]=await Promise.all(images.map(async bytes=>{
+          ctx.drawImage(await createImageBitmap(new Blob([new Uint8Array(bytes)])),0,0)
+          const pixels=ctx.getImageData(0,0,300,164).data
+          ctx.clearRect(0,0,300,164)
+          return pixels
+        }))
+        let changed=0
+        for(let i=0;i<a.length;i+=4){
+          const x=i/4%300
+          if((prism || x<15 || x>=285) && a[i+3]>100 && Math.abs(a[i+1]-b[i+1])>60) changed++
+        }
+        return changed
+      },{images:[Array.from(bent),Array.from(flat)],prism})
+      assert(changes>100,id+' displaced pixels: '+changes)
+    }
+    await compare('.mini-bevel {backdrop-filter:none!important}')
+    const old=await page.locator('.mini-source').getAttribute('src')
+    await page.evaluate(()=>window.refreshWallpaper())
+    await page.waitForFunction(old=>document.querySelector('.mini-source')?.src!==old,old)
+    await patch({glass:0})
+    await page.locator('.mini-backdrop').waitFor({state:'detached'})
+    if(id==='clock'){
+      await patch({face:'Prism',prismBlur:0,prismRim:100,prismTransparency:100})
+      await page.locator('.prism-lens .wall-sample').waitFor()
+      await compare('.prism-lens {filter:none!important}',true)
+      await patch({prismRim:0})
+      await page.locator('.prism-lens').waitFor({state:'detached'})
+    }
+    await page.close()
+  }
+  console.log('PASS desktop glass, zero blur, clear panels, updated wallpaper and Prism contours')
+}
 async function checkMiniGlass(driver, webgl) {
   const page=await surface('music',409,165,true,'lines',false,false,driver)
   await page.waitForFunction(()=>document.querySelector('.mini-source')?.naturalWidth===409, null, {timeout:25000})
@@ -919,6 +969,7 @@ try {
   await checkCompanionSearch()
   await checkSingleCredit()
   await checkTranslations()
+  await checkDesktopGlass()
   await checkMiniGlass(browser,false)
   const gpu=await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']})
   try { await checkMiniGlass(gpu,true) } finally { await gpu.close() }

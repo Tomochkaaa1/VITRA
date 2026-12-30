@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type ReactNode } from 'react'
+import { useId, useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { Widget } from './model'
 
 // A fixed 72-unit stem pair. The straight sections grow, the shoulders keep
@@ -59,6 +59,46 @@ function outline(c: string, h: number) {
   }
 }
 
+const offsets = [10, 94, 187, 211, 298, 390, 414, 501]
+
+// The gradient of a softened glyph mask points into each stroke, including
+// the counters of 0, 6, 8 and 9. Only the wallpaper is displaced.
+function prismMap(time: string, width: number, h: number) {
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(.6, 480 / (h + 6))
+  const w = canvas.width = Math.round(width * scale)
+  const height = canvas.height = Math.round((h + 6) * scale)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const mask = new Path2D()
+  for (const [i,c] of [...time].entries()) {
+    const x = offsets[i]
+    if (c === ':') {
+      for (const n of [.29,.71]) {
+        mask.moveTo(x + 12.4, 3 + h*n)
+        mask.arc(x,3 + h*n,12.4,0,Math.PI*2)
+      }
+    } else {
+      const transform = new DOMMatrix().translate(x,3)
+      if (c === '9') transform.translateSelf(72,h).rotateSelf(180)
+      mask.addPath(new Path2D(outline(c,h)), transform)
+    }
+  }
+  ctx.scale(w/width, height/(h+6))
+  ctx.filter = 'blur(2px)'
+  ctx.fill(mask,'evenodd')
+  const pixels = ctx.getImageData(0,0,w,height)
+  const data = pixels.data
+  const alpha = (i: number) => data[i+3] || 0
+  for (let i=0; i<data.length; i+=4) {
+    data[i] = 128 + alpha(i+4) - alpha(i-4)
+    data[i+1] = 128 + alpha(i+w*4) - alpha(i-w*4)
+  }
+  for (let i=3; i<data.length; i+=4) data[i] = 255
+  ctx.putImageData(pixels,0,0)
+  return canvas.toDataURL()
+}
+
 export function Prism({
   time,
   p,
@@ -74,7 +114,6 @@ export function Prism({
   const width = time.length === 5 ? 380 : 583
   const h = mini ? 376 : Math.max(190, (width * p.h) / p.w - 6)
   const height = h + 6
-  const offsets = [10, 94, 187, 211, 298, 390, 414, 501]
   const symbols = [...time].flatMap((c, i) => {
     const x = offsets[i]
     if (c === ':') return [0.29, 0.71].map((n) => <circle key={i + '-' + n} cx={x} cy={3 + h * n} r={12.4} />)
@@ -91,17 +130,24 @@ export function Prism({
   const blur = mini ? 1 : p.prismBlur
   const opacity = mini ? 0.52 : 1 - p.prismTransparency / 100
   const rim = mini ? 0.8 : p.prismRim / 100
+  const refract = !!background && rim > 0
+  const map = useMemo(() => refract ? prismMap(time,width,h) : undefined, [refract,time,width,h])
   return (
     <div className="prism-time" style={{ '--prism-blur': blur + 'px' } as CSSProperties}>
       <svg className="prism-defs" width="0" height="0" aria-hidden="true">
         <defs>
+          {map && <filter id={id+'bend'} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+            <feImage href={map} width={p.w} height={p.h} preserveAspectRatio="none" result="normals"/>
+            <feDisplacementMap in="SourceGraphic" in2="normals" scale={Math.min(48, 34*p.w/width)*rim}
+              xChannelSelector="R" yChannelSelector="G"/>
+          </filter>}
           <clipPath id={id} clipPathUnits="objectBoundingBox" transform={`scale(${1 / width} ${1 / height})`}>
             {symbols}
           </clipPath>
         </defs>
       </svg>
       <div className="prism-frost" style={{ clipPath: 'url(#' + id + ')' }}>
-        {background}
+        {map ? <div className="prism-lens" style={{filter:'url(#'+id+'bend)'}}>{background}</div> : background}
       </div>
       <svg role="img" aria-label={time} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
         <defs>

@@ -16,7 +16,7 @@
 }
 /* GlassCard snapshots the DOM from body down. Absolute widget children
    alone give both ancestors zero height, leaving the renderer an empty scene. */
-body.transparent:has(.floating-music), body.transparent:has(.floating-music) #root { height:100dvh }
+body.transparent:has(.floating), body.transparent:has(.floating) #root { height:100dvh }
 .mini-backdrop {
   position:absolute; inset:0; pointer-events:none; overflow:hidden;
   border-radius:var(--mini-radius);
@@ -35,7 +35,7 @@ body.transparent:has(.floating-music), body.transparent:has(.floating-music) #ro
 .mini-glass[data-glass-ready] + .mini-bevel { display:none }
 /* Fade the wallpaper out in the flat centre only. The mask follows
    the bezel around each corner, even with no tint and no frost. */
-.floating-music .mini-backdrop[data-clear=true] {
+.floating .mini-backdrop[data-clear=true] {
   --r:var(--mini-radius);
   --span:calc(100% - 2 * var(--r));
   --edge:rgb(0 0 0 / var(--gloss));

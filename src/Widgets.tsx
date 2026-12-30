@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { ArrowDown, ArrowUp, MemoryStick, Wifi } from 'lucide-react'
 import { DesktopNote, NoteText } from './DesktopNote'
 import { Stretch } from './Stretch'
 import { Prism } from './Prism'
 import { MusicWidget, openPlayer } from './Music'
-import type { MusicBackdrop } from './MusicGlass'
+import { WidgetGlass, type WidgetBackdrop } from './WidgetGlass'
 import { GlassCard } from './components/liquid-glass/glass-card'
 import {
   type Widget,
@@ -204,7 +205,7 @@ export function WidgetView({
   p,
   preview = false,
   background,
-  musicBackdrop,
+  backdrop,
   desktop = false,
   locked = false,
 }: {
@@ -212,7 +213,7 @@ export function WidgetView({
   p: Widget
   preview?: boolean
   background?: ReactNode
-  musicBackdrop?: MusicBackdrop
+  backdrop?: WidgetBackdrop
   desktop?: boolean
   locked?: boolean
 }) {
@@ -231,7 +232,9 @@ export function WidgetView({
     <div style={vars} className="widget">
       {p.panel && id !== 'music' && p.face !== 'Prism' && (
         <>
-          {preview ? (
+          {backdrop?.url ? (
+            <WidgetGlass prefs={p} backdrop={backdrop} />
+          ) : preview ? (
             <GlassCard
               className="lens rounded-[inherit]"
               tint={alpha}
@@ -248,13 +251,13 @@ export function WidgetView({
           ) : (
             <div className="lens desktop-lens" />
           )}
-          <div className="shine" />
+          {!backdrop?.url && <div className="shine" />}
         </>
       )}
       {id === 'clock' ? (
         <Clock p={p} background={background} />
       ) : id === 'music' ? (
-        <MusicWidget inert={!preview && !desktop} prefs={p} backdrop={musicBackdrop} />
+        <MusicWidget inert={!preview && !desktop} prefs={p} backdrop={backdrop} />
       ) : id === 'notes' ? (
         desktop ? (
           <DesktopNote key={p.file} file={p.file} locked={locked} />
@@ -272,18 +275,25 @@ export function useWallpaper(enabled: boolean) {
   const [src, set] = useState('')
   useEffect(() => {
     if (!enabled || !native) { set(''); return }
-    let url = '',
-      alive = true
-    invoke<ArrayBuffer>('wallpaper')
-      .then((bytes) => {
-        if (alive) {
-          url = URL.createObjectURL(new Blob([bytes]))
-          set(url)
-        }
-      })
-      .catch(() => { if (alive) set('') })
+    let url = '', generation = 0
+    async function refresh() {
+      const request = ++generation
+      try {
+        const bytes = await invoke<ArrayBuffer>('wallpaper')
+        if (request !== generation) return
+        const next = URL.createObjectURL(new Blob([bytes]))
+        if (url) URL.revokeObjectURL(url)
+        url = next
+        set(url)
+      } catch {
+        if (request === generation) set('')
+      }
+    }
+    const stop = listen('wallpaper-changed', refresh)
+    void refresh()
     return () => {
-      alive = false
+      ++generation
+      void stop.then(unlisten => unlisten())
       if (url) URL.revokeObjectURL(url)
     }
   }, [enabled])
@@ -293,7 +303,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
   const p = config[id]
   const prism = id === 'clock' && p.face === 'Prism'
   const blur = prism ? p.prismBlur : p.panel ? p.blur : 0
-  const wall = useWallpaper(id === 'music' ? p.panel : blur > 0)
+  const wall = useWallpaper(prism ? blur > 0 || p.prismRim > 0 : p.panel && (id === 'music' || blur > 0 || p.glass > 0))
   type Placement = Box & { monitor: string }
   type Gesture = {
     pointer: number
@@ -363,7 +373,7 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
   }
   const display = displayFor(config.displays, rect.monitor)
   const sampledWall =
-    id !== 'music' && wall && blur > 0 ? (
+    prism && wall ? (
       <div
         className="wall-sample"
         style={{
@@ -372,8 +382,8 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
           left: (-100 * rect.x) / rect.w + '%',
           top: (-100 * rect.y) / rect.h + '%',
           backgroundImage: 'url(' + wall + ')',
-          filter: 'blur(' + blur + 'px)',
-          opacity: Math.min(0.94, blur / 5),
+          filter: blur ? 'blur(' + blur + 'px)' : undefined,
+          opacity: Math.max(p.prismRim / 100, Math.min(0.94, blur / 5)),
         }}
       />
     ) : null
@@ -402,14 +412,13 @@ export function Floating({ id, config, update }: { id: Id; config: Config; updat
       onPointerUp={finish}
       onPointerCancel={finish}
     >
-      {!prism && sampledWall}
       <WidgetView
         p={prism ? { ...p, w: rect.w, h: rect.h } : p}
         id={id}
         desktop
         locked={config.locked}
-        background={prism ? sampledWall : null}
-        musicBackdrop={id === 'music' ? {url:wall, display, rect, moving:!!start.current?.last} : undefined}
+        background={sampledWall}
+        backdrop={{url:wall, display, rect, moving:!!start.current?.last}}
       />
       {!config.locked && !noteEditor && <div className="resize" title="Изменить размер" />}
     </div>

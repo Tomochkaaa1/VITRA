@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
-import { MusicGlass, type MusicBackdrop } from './MusicGlass'
+import { WidgetGlass, type WidgetBackdrop } from './WidgetGlass'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
@@ -163,11 +163,11 @@ function Position({player, compact = false, inert = false}: {player: Playback; c
   </div>
 }
 
-export function MusicWidget({inert, prefs, backdrop}: {inert: boolean; prefs: Widget; backdrop?: MusicBackdrop}) {
+export function MusicWidget({inert, prefs, backdrop}: {inert: boolean; prefs: Widget; backdrop?: WidgetBackdrop}) {
   const player = useMedia(false, false, inert)
   const {media, cover, error} = player
   return <>
-    {prefs.panel && <MusicGlass prefs={prefs} backdrop={backdrop} fallback={media ? cover : '/forest.svg'}/>}
+    {prefs.panel && <WidgetGlass prefs={prefs} backdrop={backdrop} tintOpacity={.68} fallback={media ? cover : '/forest.svg'}/>}
     <div className={'mini-player' + (!media ? ' resting' : '')} data-glass-skip="">
       {!inert && <button className="music-open" aria-label="Открыть плеер" onClick={openPlayer}/>}
       {media ? <>
