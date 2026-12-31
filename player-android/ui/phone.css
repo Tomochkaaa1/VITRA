@@ -12,6 +12,19 @@ button,input[type=range] { touch-action:manipulation }
 .music-stage .vol-simple .volume-slider, .music-stage .position input { touch-action:none }
 .music-stage .intro-scroll,.music-stage .text-prompt,.music-stage .text-menu,.music-stage dialog { scrollbar-width:none }
 .music-stage .music-access p { font-size:16px; max-width:32ch }
+/* The settings button floats above the top fade. Keep the current line centred
+   on the screen and let swipes pass through the rest of the toolbar. */
+.music-stage.full-lyrics { --verse-top:0px; --dock-space:0px }
+.full-lyrics .player-tools { pointer-events:none }
+.full-lyrics .menu-anchor { pointer-events:auto }
+.full-lyrics .lyrics-tools button { width:42px; height:42px; padding:0 }
+.music-stage.full-lyrics .verse {
+  clip-path:inset(62px 0 0);
+  mask-image:linear-gradient(transparent 62px,black max(16%,92px),black 84%,transparent)
+}
+.music-stage.full-lyrics .verse.plain { padding-block:max(16cqh,92px) 16cqh }
+.full-lyrics .song-text :is(.follow,small),
+.full-lyrics .text-prompt > :not(h2) { display:none }
 /* Blur a quarter-size copy at a quarter of the radius. The foreground
    cover stays at full resolution and the apparent blur stays at 8vw. */
 .music-stage .atmosphere img {

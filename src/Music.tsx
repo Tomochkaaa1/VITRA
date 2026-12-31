@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { Activity, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { WidgetGlass, type WidgetBackdrop } from './WidgetGlass'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -359,6 +359,12 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const vocalFile = useRef<HTMLInputElement>(null)
   const editorPosition = useRef(0)
   const {stage, full, toggle} = useLyricsView(!intro && visible && !!media, reducedMotion)
+  const lyricsOnly = android && full && !intro && !!media
+  useEffect(() => {
+    if (!lyricsOnly) return
+    void invoke('full_lyrics', {enabled:true}).catch(report)
+    return () => { void invoke('full_lyrics', {enabled:false}).catch(report) }
+  }, [lyricsOnly])
   const canFocus = full || (visible && lyrics.status === 'ready')
   function toggleLyrics() {
     if (!canFocus) return
@@ -461,24 +467,24 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     </div>
     {/* Only the atmosphere should appear in the refracted backdrop. */}
     <div className="player-tools" data-glass-skip="" inert={leaving}>
-      {media && <div className="source-name">
+      {media && !lyricsOnly && <div className="source-name">
         <i className="equalizer" aria-hidden="true"><i/><i/><i/><i/><i/></i>
         <span>{appName(media.source)}</span>
       </div>}
       <div className="player-actions">
-        {example && <LiquidGlass as="button" surface="action" className="leave-example" onClick={() => showExample(false)}>Выйти из примера</LiquidGlass>}
+        {example && !lyricsOnly && <LiquidGlass as="button" surface="action" className="leave-example" onClick={() => showExample(false)}>Выйти из примера</LiquidGlass>}
         <div ref={button} className="menu-anchor">
           <LiquidGlass as="toolbar" aria-label="Текст и настройки" material="clear" tint={.48} className="lyrics-tools">
-            <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
+            {!lyricsOnly && <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
               disabled={!media || !canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
               title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
               <AlignCenter/><span>Фулл текст</span>
-            </GlassButtonGroupItem>
-            <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full} aria-label="Текст песни"
+            </GlassButtonGroupItem>}
+            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full} aria-label="Текст песни"
               onClick={() => { more(false); if (full) toggleLyrics(); else show(!visible) }}
               title={!media ? 'Текст песни' : full ? 'Текст с обложкой' : visible ? 'Скрыть текст' : 'Показать текст'}>
               <MessageSquareQuote/>
-            </GlassButtonGroupItem>
+            </GlassButtonGroupItem>}
             <GlassButtonGroupItem aria-label="Настройки плеера" title="Настройки плеера"
               aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => more(!menu)}>
               <Ellipsis/>
@@ -551,6 +557,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
           </SurfaceSettings>}
           {menu === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
             <div className="row"><strong>Настройки плеера</strong><button onClick={closeMenu} aria-label="Закрыть меню"><X size={18}/></button></div>
+            {lyricsOnly && <button className="open-panel-settings" onClick={toggleLyrics}>
+              <Minimize/>Вернуться к плееру
+            </button>}
             <button className="open-panel-settings" data-surface="duet" aria-label="Duet Mode" aria-describedby="duet-status" onClick={()=>more('duet')}>
               <UsersRound/>Duet Mode<small id="duet-status">{duetStatus}</small><ChevronRight/>
             </button>
@@ -569,7 +578,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <button aria-pressed={volumeStyle === 'simple'} onClick={() => update('music',{volumeStyle:'simple'})}>Простой</button>
               <button aria-pressed={volumeStyle === 'compact'} onClick={() => update('music',{volumeStyle:'compact'})}>Компактный</button>
             </div>
-            <p>{android && 'Изменяет общую громкость мультимедиа или подключённого устройства. '}В режиме «Фулл текст» шкала всегда открывается над панелью.</p>
+            <p>{android ? 'Изменяет общую громкость мультимедиа или подключённого устройства.' :
+              'В режиме «Фулл текст» шкала всегда открывается над панелью.'}</p>
             <strong className="lyrics-heading">Обложка</strong>
             <Toggle label="Крупные обложки из сети" on={!!config.music.onlineArt} change={onlineArt => update('music',{onlineArt})}/>
             <p>Название трека и исполнитель передаются в iTunes. Если подходящей обложки нет, плеер проверит Deezer.</p>
@@ -623,21 +633,23 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <Music2/>{example ? 'Вернуться к музыке' : 'Пример без звука'}</button>}
           </section>}
         </div>
-        <LiquidGlass as="trigger" className="exit-fullscreen w-10 !px-0" icon={<Minimize/>} tint={.48} pull={false}
-          aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" onClick={close}/>
+        {!lyricsOnly && <LiquidGlass as="trigger" className="exit-fullscreen w-10 !px-0" icon={<Minimize/>} tint={.48} pull={false}
+          aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" onClick={close}/>}
       </div>
     </div>
     {media ? <div className="player-body" data-glass-skip="" inert={leaving}>
-      <div className="record">
-        <div className="sleeve" aria-hidden={full}>
-          <img src={cover} key={cover} draggable={false} alt={media.album ? 'Обложка «' + media.album + '»' : ''}/>
-          {!full && player.canSave && !config.music.onlineArt && (art?.origin === 'Windows' || art?.origin === 'Android') && art.side < 600 &&
-            <LiquidGlass as="button" surface="action" type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
-              onClick={() => editArt(player.identity)}>Найти HD</LiquidGlass>}
+      <Activity mode={lyricsOnly ? 'hidden' : 'visible'}>
+        <div className="record">
+          <div className="sleeve" aria-hidden={full}>
+            <img src={cover} key={cover} draggable={false} alt={media.album ? 'Обложка «' + media.album + '»' : ''}/>
+            {!full && player.canSave && !config.music.onlineArt && (art?.origin === 'Windows' || art?.origin === 'Android') && art.side < 600 &&
+              <LiquidGlass as="button" surface="action" type="button" className="find-hd" aria-haspopup="dialog" title={art.width+' × '+art.height+' · Настройки обложки'}
+                onClick={() => editArt(player.identity)}>Найти HD</LiquidGlass>}
+          </div>
+          <PlaybackPanel player={player} glass={glass} island={island} mode={full ? 'lyrics' : volumeStyle}
+            artist={artist} album={album}/>
         </div>
-        <PlaybackPanel player={player} glass={glass} island={island} mode={full ? 'lyrics' : volumeStyle}
-          artist={artist} album={album}/>
-      </div>
+      </Activity>
       {visible && (lyrics.status === 'ready'
           ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}
               layout={duet.layout} swap={!!config.music.duetSwap} names={!!config.music.duetNames}/>

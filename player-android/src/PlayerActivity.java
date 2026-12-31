@@ -11,7 +11,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -163,7 +165,7 @@ public final class PlayerActivity extends Activity {
                 }
             };
             switch (command) {
-                case "open_streaming_service": case "notification_settings": case "pin_widget": case "close":
+                case "open_streaming_service": case "notification_settings": case "pin_widget": case "close": case "full_lyrics":
                     runOnUiThread(work); break;
                 case "deezer_covers": catalog.execute(work); break;
                 default: media.execute(work);
@@ -182,6 +184,7 @@ public final class PlayerActivity extends Activity {
 
     private Object execute(String command, JSONObject args) throws Exception {
         switch (command) {
+            case "full_lyrics": fullLyrics(args.getBoolean("enabled")); break;
             case "media_state": return Sessions.state(this);
             case "media_art": return Sessions.art(this,args);
             case "media_action": Sessions.action(this,args); break;
@@ -210,6 +213,23 @@ public final class PlayerActivity extends Activity {
             default: throw new IllegalArgumentException("Неизвестная команда");
         }
         return JSONObject.NULL;
+    }
+
+    private void fullLyrics(boolean enabled) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller == null) return;
+            if (enabled) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            } else {
+                controller.show(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
+            }
+        } else {
+            web.setSystemUiVisibility(enabled ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                    View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION : View.SYSTEM_UI_FLAG_VISIBLE);
+        }
     }
 
     private void launch(String service) {
