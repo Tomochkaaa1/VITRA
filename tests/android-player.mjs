@@ -64,7 +64,7 @@ try {
         let value=null
         if(command==='media_state'){
           if(!window.enabled)return window.vitraReply(id,false,'Нет доступа')
-          value=window.track
+          value=window.track && {...window.track, queue:args.queue ? window.queue ?? null : undefined}
         }else if(command==='media_art')value=png
         else if(command==='media_volume')value=volume=args.target||volume
         else if(command==='media_action'){
@@ -100,6 +100,25 @@ try {
   assert(await button('Повтор').isDisabled())
   assert.equal(await page.locator('.source-name').textContent(),'Яндекс Музыка')
   await page.waitForFunction(()=>document.querySelector('.sleeve img').src.startsWith('blob:'))
+  assert(!(await changes('media_state')).some(args=>args.queue))
+  await page.evaluate(()=>{
+    const song=title=>({title,artist:'VITRA'})
+    window.queue={previous:['Полдень','Вечер'].map(song),next:['Маяк','Фонари','Море','Рассвет'].map(song)}
+  })
+  await tap('Плейлист')
+  const playlist=page.getByRole('region',{name:'Плейлист'})
+  await playlist.getByText('Маяк').waitFor()
+  assert.deepEqual(await playlist.locator('li strong').allTextContents(),['Маяк','Фонари','Море','Вечер','Полдень'])
+  await tap('Все (4)')
+  await playlist.getByText('Рассвет').waitFor()
+  await shot('playlist')
+  await page.evaluate(()=>{window.queue.next=[];window.dispatchEvent(new Event('focus'))})
+  await playlist.getByText('Очередь закончилась').waitFor()
+  await page.evaluate(()=>{window.queue=null;window.dispatchEvent(new Event('focus'))})
+  await playlist.getByText('Приложение не передало очередь.').waitFor()
+  await back()
+  await playlist.waitFor({state:'detached'})
+  assert.equal((await changes('close')).length,0)
   await tap('Включить поиск')
   await page.locator('.current .singing').waitFor()
   await page.emulateMedia({reducedMotion:'no-preference'})
@@ -233,6 +252,24 @@ try {
   await back()
   await back()
   await tap('Пример без звука')
+  await page.locator('.song-line.current').waitFor()
+  await tap('Плейлист')
+  await tap('Следующий трек')
+  assert.equal(await page.locator('.record-label strong').textContent(),'Вечерний поезд')
+  assert.deepEqual(await playlist.locator('li strong').allTextContents(),
+    ['Свет в окнах','Домой','На краю лета','У причала','Первый фонарь'])
+  for (const [width,height] of [[320,568],[800,360],[360,740]]) {
+    await page.setViewportSize({width,height})
+    const panel=await playlist.boundingBox()
+    const controls=await page.locator('.playback-glass').boundingBox()
+    assert(panel.x>=0 && panel.x+panel.width<=width && panel.y>=0 && panel.y+panel.height<=height)
+    assert(panel.y+panel.height<=controls.y || controls.x+controls.width<=panel.x)
+    assert(await playlist.locator('.playlist-scroll').evaluate(el=>el.clientWidth>=el.scrollWidth))
+  }
+  await shot('playlist-demo')
+  await tap('Предыдущий трек')
+  assert.equal(await page.locator('.record-label strong').textContent(),'На краю лета')
+  await tap('Закрыть плейлист')
   await page.locator('.song-line.current').waitFor()
   await page.emulateMedia({reducedMotion:'no-preference'})
   await menu()

@@ -219,6 +219,41 @@ async function checkGlass(page) {
   console.log('PASS real edge refraction, undistorted centre and high contrast without WebGL')
 }
 
+async function checkPlaylist() {
+  const p = await surface('player',1280,800)
+  await btn(p,'Воспроизвести').waitFor()
+  await setTrack(p,{playing:true})
+  await btn(p,'Пауза').waitFor()
+  await setTrack(p,{playing:false,position:58})
+  await btn(p,'Воспроизвести').waitFor()
+  await setTrack(p,null)
+  await p.locator('.no-session').waitFor()
+  await setTrack(p,{playing:true,title:'Маяк'})
+  await btn(p,'Плейлист').click()
+  const list = p.getByRole('region',{name:'Плейлист'})
+  await list.getByText('Windows не передаёт очередь треков.').waitFor()
+  assert.deepEqual(await list.locator('li strong').allTextContents(),['На краю лета'])
+  await setTrack(p,{playing:true,title:'Север'})
+  await list.getByText('Маяк').waitFor()
+  assert.deepEqual(await list.locator('li strong').allTextContents(),['Маяк','На краю лета'])
+  await btn(p,'Предыдущий трек').click()
+  await setTrack(p,{playing:true,title:'Маяк'})
+  await list.getByText('Далее по истории').waitFor()
+  assert.deepEqual(await list.locator('li strong').allTextContents(),['Север','На краю лета'])
+  await setTrack(p,{playing:true,title:'Север'})
+  await list.getByText('Маяк').waitFor()
+  assert.deepEqual(await list.locator('li strong').allTextContents(),['Маяк','На краю лета'])
+  await setTrack(p,{playing:true,source:'firefox.exe'})
+  await list.getByText('Здесь появятся прослушанные треки.').waitFor()
+  await p.keyboard.press('Escape')
+  await list.waitFor({state:'detached'})
+  assert(await btn(p,'Плейлист').evaluate(el=>el===document.activeElement))
+  assert.equal((await calls(p,'plugin:window|close')).length,0)
+  assert.deepEqual((await calls(p,'media_action')).map(call=>call.action),['previous'])
+  await p.close()
+  console.log('PASS playlist history, pause, empty poll, source change, Escape')
+}
+
 async function checkIdle(page) {
   await page.locator('.no-session .idle-player').waitFor()
   assert.equal(await page.locator('.split,.solo,.full-lyrics,.source-name,.player-body,.sleeve,.record-label,.playback,.text-prompt,.song-text,.choose-art,.choose-sync,.offset,input[type=file],dialog').count(),0)
@@ -961,6 +996,7 @@ async function checkMiniGlass(driver, webgl) {
   await page.close()
 }
 try {
+  await checkPlaylist()
   await checkDuet()
   await checkDuetEditor()
   await checkUnmarkedEditor()
@@ -1752,7 +1788,10 @@ try {
   for(const [width,height] of [[1920,1080],[1366,768],[1280,720],[1024,600],[800,520],[390,844],[320,568]]) {
     await web.setViewportSize({width,height})
     await web.locator('.song-line.current').waitFor()
-    await web.waitForTimeout(140)
+    await web.waitForFunction(()=>{
+      const verse=document.querySelector('.verse')
+      return verse.dataset.size === verse.clientWidth+'/'+verse.clientHeight
+    })
     const r=await web.locator('.transport').boundingBox()
     assert(r.x>=0 && r.y>=0 && r.x+r.width<=width+1 && r.y+r.height<=height+1)
     const glass=await web.locator('.playback-glass').boundingBox()

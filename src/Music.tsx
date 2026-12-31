@@ -3,7 +3,7 @@ import { WidgetGlass, type WidgetBackdrop } from './WidgetGlass'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
-  Repeat, Repeat1, Shuffle, Search, X, Music2, UsersRound, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
+  Repeat, Repeat1, Shuffle, Search, X, Music2, ListMusic, History, UsersRound, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
 import { IdlePlayer, openAccess, ServicePicker, services } from './Streaming'
 import { android, invoke } from './playerPlatform'
 import { LiquidGlass } from './LiquidGlass'
@@ -17,7 +17,7 @@ import '@fontsource/rubik/700.css'
 import '@fontsource/rubik/800.css'
 import { Slider, Toggle } from './Controls'
 import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, playerFont, report, type Config, type Update, type Widget } from './model'
-import { useMedia, usePlaybackTime, appName, openPlayer, type Action, type Playback } from './media'
+import { useMedia, usePlaybackTime, appName, openPlayer, type Action, type Playback, type PlaylistTrack } from './media'
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
@@ -279,6 +279,50 @@ function Keyboard({player, close, menu, hide, full, toggle}: {
   return null
 }
 
+function TrackList({tracks}: {tracks: PlaylistTrack[]}) {
+  return <ol>
+    {tracks.map(({title,artist,duration},i) => <li key={i}>
+      <span aria-hidden="true">{i+1}</span>
+      <div>
+        <strong title={title}>{title || 'Без названия'}</strong>
+        {artist && <small title={artist}>{artist}</small>}
+      </div>
+      {!!duration && <span>{ms(duration)}</span>}
+    </li>)}
+  </ol>
+}
+
+function Playlist({media, close}: {media: NonNullable<Playback['media']>; close: () => void}) {
+  const [expanded, expand] = useState(false)
+  const {queue, history = [], forward = []} = media
+  const next = queue?.next ?? forward
+  const previous = queue?.previous.slice().reverse() ?? []
+  const fromQueue = previous.length > history.length && history.every((track,i) => track.title === previous[i].title)
+  const earlier = fromQueue ? previous : history
+  return <LiquidGlass as="div" surface="panel" className="playlist" role="region" aria-label="Плейлист" id="playlist">
+    <div className="playlist-head">
+      <h2>Плейлист</h2>
+      <LiquidGlass as="button" surface="control" aria-label="Закрыть плейлист" onClick={close}><X size={19}/></LiquidGlass>
+    </div>
+    <div className="playlist-scroll" tabIndex={0} role="group" aria-label="Треки">
+      <section>
+        <h3><ListMusic/>{!queue && next.length ? 'Далее по истории' : 'Далее'}
+          {next.length > 3 && <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+            {expanded ? 'Свернуть' : 'Все (' + next.length + ')'}
+          </button>}
+        </h3>
+        {next.length ? <TrackList tracks={expanded ? next : next.slice(0,3)}/> :
+          <p>{queue ? 'Очередь закончилась' : !android ? 'Windows не передаёт очередь треков.' :
+            queue === undefined ? 'Загрузка очереди…' : 'Приложение не передало очередь.'}</p>}
+      </section>
+      <section>
+        <h3><History/>{fromQueue ? 'Ранее в очереди' : 'История'}</h3>
+        {earlier.length ? <TrackList tracks={earlier}/> : <p>Здесь появятся прослушанные треки.</p>}
+      </section>
+    </div>
+  </LiquidGlass>
+}
+
 function PlaybackPanel({player, glass, island, mode, artist, album}: {
   player: Playback; glass: Panel; island: typeof defaultPlayerIsland
   mode: 'simple' | 'compact' | 'lyrics'; artist: string; album: string
@@ -318,6 +362,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [leaving, leave] = useState(false)
   const [waitForPlay, wait] = useState(false)
   const [visible, show] = useState(true)
+  const [playlist, showPlaylist] = useState(false)
   const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget' | 'duet' | 'edit'>(false)
   const [choosing, chooseService] = useState(false)
   const service = services.find(item => item.id === config.music.streamingService)
@@ -327,7 +372,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const setGlass = (patch: Partial<Panel>) => update('music',{playerGlass:{...glass,...patch}})
   const setIsland = (patch: Partial<typeof defaultPlayerIsland>) => update('music',{playerIsland:{...island,...patch}})
   const reducedMotion = android && !!config.music.reducedMotion
-  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style', reducedMotion)
+  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style', reducedMotion, playlist)
   const player = waitForPlay && !session.media?.playing && !example ? {...session, media:null} : session
   useEffect(() => { if (session.media?.playing && !session.fake) wait(false) },[session.media?.playing, session.fake])
   const {media, cover, error, fake, art} = player
@@ -369,12 +414,17 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   function toggleLyrics() {
     if (!canFocus) return
     more(false)
+    showPlaylist(false)
     toggle()
   }
   const [lookup, setLookup] = useState<string | null>(null)
   useEffect(() => { setLookup(null) }, [lyrics.key, fake])
   const file = useRef<HTMLInputElement>(null)
   const button = useRef<HTMLDivElement>(null)
+  function closePlaylist() {
+    showPlaylist(false)
+    button.current?.querySelector<HTMLButtonElement>('[aria-controls="playlist"]')?.focus()
+  }
   const closeMenu = () => { more(false); button.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus() }
   function backToMenu() {
     if (menu==='edit') {
@@ -386,7 +436,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     requestAnimationFrame(() => button.current?.querySelector<HTMLButtonElement>('[data-surface="' + menu + '"]')?.focus())
   }
   function load() { more(false); file.current?.click() }
-  function find() { more(false); show(true); setLookup(lyrics.key) }
+  function find() { more(false); showPlaylist(false); show(true); setLookup(lyrics.key) }
   function setOnline(onlineLyrics: boolean) { update('music', {onlineLyrics}) }
   async function close() {
     await afterSave()
@@ -396,6 +446,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   }
   function repeatIntro() {
     closeMenu()
+    showPlaylist(false)
     showExample(false)
     wait(false)
     update('music', {onboarding:'welcome'})
@@ -416,7 +467,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   }, [menu])
   const artist = media ? media.artist || lyrics.artist || appName(media.source) : ''
   const album = media?.album && media.album !== media.title && media.album !== artist ? media.album : ''
-  const layout = intro ? 'intro-host' : !media ? 'no-session' : visible ? 'split' : 'solo'
+  const layout = intro ? 'intro-host' : !media ? 'no-session' : visible || playlist ? 'split' : 'solo'
   return <div ref={stage} tabIndex={-1} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
       (!intro && media && full ? ' full-lyrics' : '')}
     style={{'--art-color':tone.color, '--player-font':android && config.music.font === 'Georgia' ? 'serif' :
@@ -432,7 +483,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
         ? <PlaybackPanel player={session} glass={glass} island={island} mode={volumeStyle} artist={artist} album={album}/>
         : <SilentPanel settings={config.music}/>}/>}
     {!intro && <>
-    {!leaving && <Keyboard player={player} close={close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
+    {!leaving && <Keyboard player={player} close={playlist && media ? closePlaylist : close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
       full={full} toggle={toggleLyrics}/>}
     {choosing && <ServicePicker selected={service} close={() => chooseService(false)}
       choose={streamingService => {
@@ -452,7 +503,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     {media && lookup === lyrics.key && !fake && <LyricsPicker priority={priority} song={media}
       pick={lyrics.pick} close={() => setLookup(null)}/>}
     {media && !fake && <input hidden ref={file} type="file" accept=".lrc,.txt" aria-label="Файл с текстом"
-      onChange={e => { show(true); void lyrics.importFile(e.target.files?.[0]); e.target.value = '' }}/>}
+      onChange={e => { showPlaylist(false); show(true); void lyrics.importFile(e.target.files?.[0]); e.target.value = '' }}/>}
     <div className={'atmosphere' + (tone.light ? ' light' : '')} aria-hidden="true"
       onTransitionEnd={() => { if (stage.current) followGlass(stage.current) }}>
       {backdrop && <img key={backdrop} src={backdrop} draggable={false} alt="" onAnimationEnd={e => refreshGlass(e.currentTarget)} onLoad={({currentTarget: img}) => {
@@ -474,15 +525,20 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       <div className="player-actions">
         {example && !lyricsOnly && <LiquidGlass as="button" surface="action" className="leave-example" onClick={() => showExample(false)}>Выйти из примера</LiquidGlass>}
         <div ref={button} className="menu-anchor">
-          <LiquidGlass as="toolbar" aria-label="Текст и настройки" material="clear" tint={.48} className="lyrics-tools">
+          <LiquidGlass as="toolbar" aria-label="Текст, плейлист и настройки" material="clear" tint={.48} className="lyrics-tools">
             {!lyricsOnly && <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
               disabled={!media || !canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
               title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
               <AlignCenter/><span>Фулл текст</span>
             </GlassButtonGroupItem>}
-            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full} aria-label="Текст песни"
-              onClick={() => { more(false); if (full) toggleLyrics(); else show(!visible) }}
-              title={!media ? 'Текст песни' : full ? 'Текст с обложкой' : visible ? 'Скрыть текст' : 'Показать текст'}>
+            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && playlist} aria-label="Плейлист"
+              aria-controls={media && playlist ? 'playlist' : undefined} title="Плейлист"
+              onClick={() => { more(false); if (full) toggle(); showPlaylist(!playlist) }}>
+              <ListMusic/>
+            </GlassButtonGroupItem>}
+            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full && !playlist} aria-label="Текст песни"
+              onClick={() => { more(false); showPlaylist(false); if (full) toggleLyrics(); else show(playlist || !visible) }}
+              title={!media ? 'Текст песни' : full ? 'Текст с обложкой' : visible && !playlist ? 'Скрыть текст' : 'Показать текст'}>
               <MessageSquareQuote/>
             </GlassButtonGroupItem>}
             <GlassButtonGroupItem aria-label="Настройки плеера" title="Настройки плеера"
@@ -650,7 +706,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             artist={artist} album={album}/>
         </div>
       </Activity>
-      {visible && (lyrics.status === 'ready'
+      {playlist ? <Playlist key={media.source} media={media} close={closePlaylist}/> : visible && (lyrics.status === 'ready'
           ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}
               layout={duet.layout} swap={!!config.music.duetSwap} names={!!config.music.duetNames}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}

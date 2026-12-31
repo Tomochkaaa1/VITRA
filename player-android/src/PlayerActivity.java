@@ -185,7 +185,7 @@ public final class PlayerActivity extends Activity {
     private Object execute(String command, JSONObject args) throws Exception {
         switch (command) {
             case "full_lyrics": fullLyrics(args.getBoolean("enabled")); break;
-            case "media_state": return Sessions.state(this);
+            case "media_state": return Sessions.state(this,args.optBoolean("queue"));
             case "media_art": return Sessions.art(this,args);
             case "media_action": Sessions.action(this,args); break;
             case "media_volume": return Sessions.volume(this,args);

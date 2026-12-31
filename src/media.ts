@@ -5,15 +5,25 @@ import { useArtwork } from './artwork'
 import type { Song } from './lyrics'
 
 export type Action = 'toggle' | 'previous' | 'next' | 'seek' | 'shuffle' | 'repeat'
+export type PlaylistTrack = { title: string; artist: string; duration?: number; trackId?: string }
 export type Media = Song & {
   source: string; position: number; playing: boolean; rate: number; shuffle: boolean
   repeat: number; can: Record<Action, boolean>
+  queue?: { previous: PlaylistTrack[]; next: PlaylistTrack[] } | null
 }
-type Snapshot = Media & { stamp: number }
+type Snapshot = Media & { stamp: number; history?: PlaylistTrack[]; forward?: PlaylistTrack[] }
+const samples = ['Первый фонарь','У причала','На краю лета','Вечерний поезд','Свет в окнах','Домой']
+  .map(title => ({title,artist:'VITRA',duration:96}))
 const demo: Media = {
-  source: 'Пример без звука', title: 'На краю лета', artist: 'VITRA', album: '',
+  source: 'Пример без звука', title: samples[2].title, artist: 'VITRA', album: '',
   duration: 96, position: 34.2, playing: true, rate: 1, shuffle: false, repeat: 0,
   can: { seek: true, toggle: true, previous: false, next: false, shuffle: false, repeat: false },
+}
+
+function sampleTrack(index: number, playing: boolean, position = 0): Snapshot {
+  const previous = samples.slice(0,index), next = samples.slice(index+1)
+  return {...demo, ...samples[index], playing, position, stamp:performance.now(),
+    can:{...demo.can, previous:!!previous.length, next:!!next.length}, queue:{previous,next}}
 }
 
 export const sampleLyrics = [
@@ -72,7 +82,48 @@ export function usePlaybackTime({clock, reducedMotion, media}: Playback) {
     ? Math.floor(clock.read() * 4) / 4 : clock.read())
 }
 
-export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true, reducedMotion = false) {
+function sameTrack(a: PlaylistTrack | undefined, b: PlaylistTrack) {
+  return a?.title === b.title && a.artist === b.artist && (!a.trackId || !b.trackId || a.trackId === b.trackId)
+}
+
+// Keep only metadata for tracks heard in this window. A pause or a blank poll
+// between songs must not add another entry.
+function playbackHistory() {
+  let source = '', last: PlaylistTrack | undefined, backUntil = 0
+  let history: PlaylistTrack[] = [], forward: PlaylistTrack[] = []
+  function observe(track: Media) {
+    if (source !== track.source) {
+      source = track.source
+      last = undefined
+      backUntil = 0
+      history = []
+      forward = []
+    }
+    const ordered = !track.shuffle && track.repeat !== 1 && track.can.next
+    if (last && !sameTrack(last,track)) {
+      // Some sources (including Windows GSMTC) only report the current track.
+      // Remember the way forward only after a confirmed step back in our own history.
+      if (ordered && performance.now() < backUntil && sameTrack(history[0],track)) {
+        history = history.slice(1)
+        forward = [last, ...forward.slice(0,49)]
+      } else {
+        history = [last, ...history.slice(0,49)]
+        forward = sameTrack(forward[0],track) ? forward.slice(1) : []
+      }
+      last = undefined
+      backUntil = 0
+    }
+    if (!ordered) forward = []
+    if (track.playing) {
+      const {title,artist,duration,trackId} = track
+      last = {title,artist,duration,trackId}
+    }
+    return {history,forward}
+  }
+  return {observe, action: (action?: Action) => { backUntil = action === 'previous' ? performance.now()+3000 : 0 }}
+}
+
+export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true, reducedMotion = false, playlist = false) {
   const fake = example || (!native && !android)
   // An outstanding first read should not flash the idle screen over a loaded track.
   const [snapshot, setMedia] = useState<Snapshot | null>()
@@ -81,13 +132,19 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   const [clock] = useState(playbackClock)
   const refresh = useRef<() => Promise<void>>(async () => {})
   const busy = useRef<Action | null>(null)
+  const [recent] = useState(playbackHistory)
+  const includeQueue = useRef(false)
+  useEffect(() => {
+    includeQueue.current = android && playlist
+    if (includeQueue.current) void refresh.current()
+  }, [playlist])
   const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album, media.trackId, media.isrc, media.artists, media.albumArtist]) : ''
   useEffect(() => {
     let alive = true, timer = 0, serial = 0
     setError(false)
     setMedia(undefined)
     if (fake) {
-      setMedia({ ...demo, playing: !inert, stamp: performance.now() })
+      setMedia(full && !inert ? sampleTrack(2,true,demo.position) : { ...demo, playing: !inert, stamp: performance.now() })
       return
     }
     let errors = 0
@@ -98,11 +155,12 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       const ticket = ++serial
       let delay = full ? 850 : 1500
       try {
-        const next = await invoke<Media | null>('media_state')
+        const next = await invoke<Media | null>('media_state', includeQueue.current ? {queue:true} : {})
         if (!alive || ticket !== serial || busy.current === 'seek') return
         // A media app may keep an empty session open between songs.
-        const track = next?.title?.trim() ? { ...next, stamp: performance.now() } : null
-        setMedia(track)
+        const track = next?.title?.trim() ? next : null
+        const lists = full && track ? recent.observe(track) : undefined
+        setMedia(track ? { ...track, ...lists, stamp:performance.now() } : null)
         setError(false)
         errors = 0
         if (!track && !full) delay = 2000
@@ -127,7 +185,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       document.removeEventListener('visibilitychange', read)
       refresh.current = async () => {}
     }
-  }, [fake, full, inert])
+  }, [fake, full, inert, recent])
 
   const artwork = useArtwork(media, identity, fake, full && onlineArt)
 
@@ -137,7 +195,8 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       const t = position(media)
       clock.set(t)
       if (fake && t >= media.duration && media.playing)
-        setMedia({ ...media, stamp: performance.now(), position: 0 })
+        setMedia(media.queue ? sampleTrack((media.queue.previous.length+1) % samples.length,true) :
+          { ...media, stamp: performance.now(), position: 0 })
     }
     let timer = 0
     const sync = () => {
@@ -160,10 +219,15 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     if (!media?.can[action] || busy.current) return
     const next = action === 'seek' ? Math.min(media.duration, Math.max(0, at ?? 0)) : position(media)
     if (fake) {
+      if (media.queue && (action === 'previous' || action === 'next')) {
+        setMedia(sampleTrack(media.queue.previous.length + (action === 'next' ? 1 : -1),media.playing))
+        return
+      }
       setMedia({ ...media, position: next, stamp: performance.now(), playing: action === 'toggle' ? !media.playing : media.playing })
       return
     }
     busy.current = action
+    recent.action(action)
     if (action === 'seek') {
       // Rebase the local clock so its next tick can't undo the preview while Windows responds.
       setMedia({ ...media, position: next, stamp: performance.now() })
@@ -173,6 +237,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       await invoke('media_action', { action, source: media.source, at: action === 'seek' ? next : at })
       window.setTimeout(() => refresh.current(), 150)
     } catch {
+      recent.action()
       if (action === 'seek') {
         setMedia(media)
         refresh.current()

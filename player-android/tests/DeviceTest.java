@@ -3,6 +3,7 @@ package local.vitra.player;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.session.*;
 import android.os.*;
@@ -10,7 +11,9 @@ import android.view.*;
 import android.webkit.WebView;
 import android.widget.*;
 import java.io.FileOutputStream;
+import java.util.Arrays;
 import java.util.concurrent.*;
+import org.json.JSONObject;
 
 /** Emulator test only. Uses a silent local MediaSession and the real launcher RemoteViews. */
 public final class DeviceTest extends Instrumentation {
@@ -61,6 +64,22 @@ public final class DeviceTest extends Instrumentation {
         session.setActive(true);
     }
 
+    private void playlist(Context c) throws Exception {
+        MediaDescription song = new MediaDescription.Builder().setTitle("Синий свет").setSubtitle("VITRA").build();
+        MediaDescription next = new MediaDescription.Builder().setTitle("Вечер").build();
+        session.setQueue(Arrays.asList(new MediaSession.QueueItem(song,10),new MediaSession.QueueItem(next,11)));
+        JSONObject queue = (JSONObject)new Sessions.Track(c,session.getController()).queue();
+        check(queue.getJSONArray("previous").length()==0 &&
+                queue.getJSONArray("next").getJSONObject(0).getString("title").equals("Вечер"),"queue by title");
+        session.setQueue(Arrays.asList(new MediaSession.QueueItem(song,10),new MediaSession.QueueItem(next,11),
+                new MediaSession.QueueItem(song,12)));
+        check(new Sessions.Track(c,session.getController()).queue()==JSONObject.NULL,"ambiguous queue");
+        PlaybackState state = session.getController().getPlaybackState();
+        session.setPlaybackState(new PlaybackState.Builder(state).setActiveQueueItemId(12).build());
+        queue = (JSONObject)new Sessions.Track(c,session.getController()).queue();
+        check(queue.getJSONArray("previous").length()==2 && queue.getJSONArray("next").length()==0,"queue by active ID");
+    }
+
     private void widget(Context c, Sessions.Track t) throws Exception {
         RemoteViews views = MiniPlayer.render(c,t);
         Parcel parcel = Parcel.obtain();
@@ -98,6 +117,7 @@ public final class DeviceTest extends Instrumentation {
             Sessions.Track track = new Sessions.Track(c,session.getController());
             check(track.position()>=24000 && track.position()<34000 && track.duration==120000,"timing");
             check(track.cover()!=null && track.can("shuffle") && !track.can("repeat"),"session");
+            playlist(c);
             track.run("toggle",0);
             track.run("seek",85000);
             track.run("next",0);

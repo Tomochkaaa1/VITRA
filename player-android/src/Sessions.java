@@ -6,9 +6,11 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.VolumeProvider;
 import android.media.session.MediaController;
+import android.media.session.MediaSession.QueueItem;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.SystemClock;
@@ -16,6 +18,8 @@ import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import static android.media.session.PlaybackState.*;
 
@@ -107,6 +111,54 @@ final class Sessions {
             return "";
         }
 
+        // A queue can contain several recordings with the same title, or the same song twice.
+        // Without an active queue ID, only split at an unambiguous metadata match.
+        private int currentIndex(List<QueueItem> items) {
+            long active = state.getActiveQueueItemId();
+            String id = text(MediaMetadata.METADATA_KEY_MEDIA_ID);
+            int match = -1;
+            for (int i=0; i<items.size(); i++) {
+                QueueItem item = items.get(i);
+                if (active != QueueItem.UNKNOWN_ID) {
+                    if (item.getQueueId() == active) return i;
+                    continue;
+                }
+                MediaDescription d = item.getDescription();
+                if (!id.isEmpty() && d.getMediaId() != null && !d.getMediaId().isEmpty()) {
+                    if (!id.equals(d.getMediaId())) continue;
+                } else {
+                    if (d.getTitle() == null || !title.equalsIgnoreCase(d.getTitle().toString().trim())) continue;
+                    if (!artist.isEmpty() && d.getSubtitle() != null && d.getSubtitle().length() > 0
+                            && !artist.equalsIgnoreCase(d.getSubtitle().toString().trim())) continue;
+                }
+                if (match >= 0) return -1;
+                match = i;
+            }
+            return match;
+        }
+
+        Object queue() throws JSONException {
+            try {
+                List<QueueItem> items = controller.getQueue();
+                if (items == null) return JSONObject.NULL;
+                int current = currentIndex(items);
+                if (current < 0) return JSONObject.NULL;
+                JSONArray previous = new JSONArray(), next = new JSONArray();
+                // Send only nearby text, never bitmaps, URIs or app-specific extras.
+                for (int i=Math.max(0,current-50); i<=Math.min(items.size()-1,current+50); i++) {
+                    if (i == current) continue;
+                    MediaDescription d = items.get(i).getDescription();
+                    (i < current ? previous : next).put(new JSONObject()
+                            .put("title",d.getTitle() == null ? "" : d.getTitle().toString())
+                            .put("artist",d.getSubtitle() == null ? "" : d.getSubtitle().toString()));
+                }
+                return new JSONObject().put("previous",previous).put("next",next);
+            } catch (RuntimeException unavailable) {
+                // A failed optional queue read must not interrupt playback controls.
+                return JSONObject.NULL;
+            }
+        }
+
         long position() {
             long at = state.getPosition(), stamp = state.getLastPositionUpdateTime();
             if (at < 0) return 0;
@@ -158,7 +210,7 @@ final class Sessions {
         }
     }
 
-    static Object state(Context context) throws Exception {
+    static Object state(Context context, boolean includeQueue) throws Exception {
         MediaController controller = current(context);
         if (controller == null) return JSONObject.NULL;
         Track t = new Track(context,controller);
@@ -169,6 +221,7 @@ final class Sessions {
         String shuffle = t.shuffle == null ? "" : t.shuffle.getName().toString().toLowerCase(Locale.ROOT);
         String repeat = t.repeat == null ? "" : t.repeat.getName().toString().toLowerCase(Locale.ROOT);
         return new JSONObject().put("source",t.source).put("title",t.title).put("artist",t.artist).put("album",t.album)
+                .put("queue",includeQueue ? t.queue() : null)
                 .put("albumArtist",t.text(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))
                 .put("trackId",t.text(MediaMetadata.METADATA_KEY_MEDIA_ID))
                 .put("duration",t.duration/1000d).put("position",t.position()/1000d)
