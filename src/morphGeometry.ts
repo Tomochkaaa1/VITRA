@@ -2,7 +2,7 @@ import { clamp, lerp, smooth } from './components/liquid-glass/engine.ts'
 
 export const liquidDefaults = {
   neck: 1, bounce: .3, stiffness: 225, damping: 12,
-  duration: 450, closingDuration: 320, cornerRadius: 24, refraction: 1, blurStrength: 12,
+  duration: 750, closingDuration: 540, cornerRadius: 24, refraction: 1, blurStrength: 12,
 }
 export type MorphOptions = Partial<typeof liquidDefaults>
 type Box = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>

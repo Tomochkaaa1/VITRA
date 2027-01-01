@@ -1,5 +1,6 @@
 // Run after npm run build. All requests are intercepted. No real media keys or network.
 import assert from 'node:assert/strict'
+import { liquidDefaults } from '../src/morphGeometry.ts'
 import { chromium } from 'playwright-core'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -243,7 +244,7 @@ async function checkMorph(driver, gpu) {
       }
       return times
     },gpu)
-    assert(frames.length>1 && frames.at(-1)<3000)
+    assert(frames.length>1 && frames.at(-1)>=liquidDefaults.duration && frames.at(-1)<3000)
     console.log(gpu?'WebGL2':'CSS',selector,frames.length,'frames in',Math.round(frames.at(-1)),'ms')
     assert.equal(await pane.locator('.liquid-morph').count(),0)
     await trigger.evaluate(async button=>{
@@ -254,8 +255,10 @@ async function checkMorph(driver, gpu) {
     })
     await wait()
     assert.equal(await trigger.getAttribute('aria-expanded'),'true')
+    const closing = performance.now()
     await p.keyboard.press('Escape')
     await wait()
+    assert(performance.now()-closing>=liquidDefaults.closingDuration)
     assert.equal(await trigger.getAttribute('aria-expanded'),'false')
     assert(await trigger.evaluate(b=>b===document.activeElement))
   }

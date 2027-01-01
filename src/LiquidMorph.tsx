@@ -203,7 +203,9 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
         return false
       }
       time.t = clamp(time.t + dt / (open ? options.duration : -options.closingDuration))
-      time.content = open ? Math.min(time.t, time.content + dt / 135) : Math.max(0, time.content - dt / 105)
+      time.content = open
+        ? Math.min(time.t, time.content + dt / (options.duration * .3))
+        : Math.max(0, time.content - dt / (options.closingDuration * .55))
       const t = time.t
       icon?.style.setProperty('--morph-icon', String(1 - smooth(0, .18, t) + smooth(.55, .91, t)))
       // Hand the settled face to the compositor's live backdrop. Restoring
@@ -220,7 +222,7 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
       const gap = renderer.frame(t)
       const covered = t >= .48 ? 1 : 1 - smooth(4, 17, gap)
       items.forEach((item, index) => {
-        const start = .34 + Math.min(index, 7) * Math.min(.062, 28 / options.duration)
+        const start = .34 + Math.min(index, 7) * Math.min(.062, 36 / options.duration)
         const opacity = covered * smooth(start, start + .2, time.content)
         item.style.opacity = String(opacity)
         item.style.translate = '0 ' + (1 - opacity) * 5 + 'px'

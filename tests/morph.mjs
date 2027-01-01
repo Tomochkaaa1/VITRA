@@ -16,8 +16,8 @@ for (const [left,top,width,height] of [
   assert.equal(last.blob,undefined)
   assert(frame(.58).hx>last.hx)
   assert.equal(liquidShape(button,panel,.58,{...liquidDefaults,bounce:0}).hx,last.hx)
-  for (let i=0;i<=450;i++) {
-    const {blob,hx,hy,radius} = frame(i/450)
+  for (let i=0;i<=liquidDefaults.duration;i++) {
+    const {blob,hx,hy,radius} = frame(i/liquidDefaults.duration)
     assert(radius>0 && radius<=Math.min(hx,hy))
     if (!blob) continue
     const a = Math.abs(blob.x)-hx+radius, b = Math.abs(blob.y)-hy+radius
