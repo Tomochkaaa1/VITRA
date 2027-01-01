@@ -383,6 +383,72 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
 .position div { display:flex; justify-content:space-between; align-items:center; font-variant-numeric:tabular-nums; color:#ffffffdb; font-size:clamp(12px,1vw,19px); margin-top:-6px }
 .position div button { min-height:28px; min-width:44px; text-align:right }
 .position output { pointer-events:none; position:absolute; transform:translateX(-50%); top:-26px; padding:4px 10px; background:#19141df5; border-radius:12px; font-size:13px; font-variant-numeric:tabular-nums }
+/* Keep the top-left lens stationary. Only the shell grows, not the player or the type. */
+.queue-anchor {
+  --key-size:44px;
+  --queue-width:min(396px,100vw - 2 * var(--gutter));
+  --track-height:clamp(44px,9dvh,52px);
+  width:var(--key-size); height:var(--key-size); position:relative; z-index:1;
+}
+.queue-shell {
+  --liquid-strength:.7;
+  position:absolute; inset:0 auto auto 0; width:var(--key-size); height:var(--key-size);
+  color:#fff; background:#20192678; backdrop-filter:blur(24px) saturate(1.35);
+  border-radius:22px; overflow:clip; box-shadow:0 4px 14px #12091421;
+  transition:width .26s cubic-bezier(.22,.75,.22,1),height .26s cubic-bezier(.22,.75,.22,1),
+    border-radius .26s,background .22s,box-shadow .24s;
+}
+.queue-shell[data-open=true] {
+  width:var(--queue-width); height:min(calc(5 * var(--track-height) + 60px),100dvh - 40px);
+  background:#1b161edb; border-radius:27px; box-shadow:0 18px 52px -10px #0e061c59;
+  transition-duration:.36s;
+}
+.queue-shell button {
+  display:flex; align-items:center; width:100%; height:var(--key-size); border-radius:22px;
+  font-weight:600; font-size:17px; letter-spacing:-.025em; transition:background .16s;
+}
+.queue-shell button:focus-visible { outline-offset:-4px }
+.queue-shell button:hover { background:#ffffff14 }
+.queue-shell button:active { background:#ffffff24 }
+.queue-shell button svg:first-child { flex:none; margin-inline:11px; width:22px; height:22px; transition:scale .16s }
+.queue-shell button:active svg:first-child { scale:.88 }
+.queue-shell button svg:last-child { margin:0 12px 0 auto; padding:5px; background:#fff2; width:28px; height:28px; border-radius:50% }
+.queue-shell button > :not(:first-child), .queue-content { opacity:0; transition:opacity .1s }
+.queue-shell[data-open=true] button > :not(:first-child), .queue-shell[data-open=true] .queue-content {
+  opacity:1; transition:opacity .19s .09s;
+}
+.queue-content {
+  width:var(--queue-width); max-height:calc(100% - var(--key-size)); overflow:auto;
+  overscroll-behavior:contain; scrollbar-width:thin; padding:2px 10px 12px;
+}
+.queue-content[inert] .equalizer i { animation:none }
+.queue-content li {
+  display:flex; align-items:center; gap:10px; height:var(--track-height); padding:0 14px 0 7px;
+  font-size:15px; font-weight:500; line-height:1.24; border-radius:16px;
+}
+.queue-content li[aria-current] { background:#ffffff21; font-weight:600 }
+.queue-mark { width:24px; flex:none; display:grid; place-items:center }
+.queue-mark > i:only-child:not(.equalizer) { width:6px; height:6px; border-radius:50%; background:#ffffff91 }
+.queue-label { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+.queue-content li > div { flex:1; min-width:0 }
+.queue-content :is(strong,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.queue-content :is(small,time,.queue-empty) { font-size:13px; font-weight:400; color:#ffffffcf }
+.queue-content time { font-variant-numeric:tabular-nums }
+.queue-content .queue-empty { flex:1; display:flex; justify-content:space-between }
+.queue-empty::after { content:'—' }
+.queue-content li:has(.queue-empty) .queue-mark > i { background:none; border:1px solid #fff9 }
+@media (max-width:760px) {
+  .music-stage .player-tools:has(.queue-anchor) { grid-template-columns:auto minmax(0,1fr) auto; gap:8px }
+  .player-tools:has(.queue-anchor) .source-name { grid-column:2 }
+  .player-tools:has(.queue-anchor) .player-actions { grid-column:3 }
+}
+@media (max-height:340px) {
+  .queue-anchor { --track-height:39px }
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
+  .queue-shell,.queue-shell[data-open=true] { background:#201923; backdrop-filter:none; border:1px solid }
+  .queue-content li[aria-current] { outline:1px solid }
+}
 .playlist {
   position:relative; display:flex; flex-direction:column; min-width:0; width:min(var(--words),660px);
   max-height:calc(100dvh - 180px); padding:clamp(16px,2.1vw,36px); border-radius:clamp(26px,3vw,44px);

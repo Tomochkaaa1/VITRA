@@ -4,6 +4,7 @@ mod displays;
 mod files;
 mod music;
 mod note_editor;
+mod playlist;
 mod volume;
 use desktop::{memory, network, wallpaper};
 use files::{err, list_notes, open_folder, read_note, startup, write_note};
@@ -294,6 +295,8 @@ fn main() {
         .manage(State::default())
         .manage(desktop::Network::default())
         .manage(music::Sessions::default())
+        .manage(Mutex::new(playlist::History::default()))
+        .manage(playlist::Spotify::default())
         .manage(volume::Mixer::default())
         .invoke_handler(tauri::generate_handler![
             load,
@@ -364,7 +367,9 @@ fn main() {
             let handle = app.handle();
             *handle.state::<State>().displays.lock().unwrap() =
                 displays::detect(handle).map_err(std::io::Error::other)?;
-            let path = handle.path().app_config_dir()?.join("settings.json");
+            let config = handle.path().app_config_dir()?;
+            handle.state::<playlist::Spotify>().start(&config.join("spotify-queue.key"));
+            let path = config.join("settings.json");
             if path.exists() {
                 let raw = std::fs::read(&path)?;
                 match serde_json::from_slice::<Value>(&raw) {

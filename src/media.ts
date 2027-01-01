@@ -135,7 +135,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   const [recent] = useState(playbackHistory)
   const includeQueue = useRef(false)
   useEffect(() => {
-    includeQueue.current = android && playlist
+    includeQueue.current = playlist
     if (includeQueue.current) void refresh.current()
   }, [playlist])
   const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album, media.trackId, media.isrc, media.artists, media.albumArtist]) : ''
@@ -155,11 +155,11 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       const ticket = ++serial
       let delay = full ? 850 : 1500
       try {
-        const next = await invoke<Media | null>('media_state', includeQueue.current ? {queue:true} : {})
+        const next = await invoke<Omit<Snapshot,'stamp'> | null>('media_state', includeQueue.current ? {queue:true} : {})
         if (!alive || ticket !== serial || busy.current === 'seek') return
         // A media app may keep an empty session open between songs.
         const track = next?.title?.trim() ? next : null
-        const lists = full && track ? recent.observe(track) : undefined
+        const lists = full && track && !track.history ? recent.observe(track) : undefined
         setMedia(track ? { ...track, ...lists, stamp:performance.now() } : null)
         setError(false)
         errors = 0

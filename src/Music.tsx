@@ -292,7 +292,7 @@ function TrackList({tracks}: {tracks: PlaylistTrack[]}) {
   </ol>
 }
 
-function Playlist({media, close}: {media: NonNullable<Playback['media']>; close: () => void}) {
+function AndroidPlaylist({media, close}: {media: NonNullable<Playback['media']>; close: () => void}) {
   const [expanded, expand] = useState(false)
   const {queue, history = [], forward = []} = media
   const next = queue?.next ?? forward
@@ -312,7 +312,7 @@ function Playlist({media, close}: {media: NonNullable<Playback['media']>; close:
           </button>}
         </h3>
         {next.length ? <TrackList tracks={expanded ? next : next.slice(0,3)}/> :
-          <p>{queue ? 'Очередь закончилась' : !android ? 'Windows не передаёт очередь треков.' :
+          <p>{queue ? 'Очередь закончилась' :
             queue === undefined ? 'Загрузка очереди…' : 'Приложение не передало очередь.'}</p>}
       </section>
       <section>
@@ -321,6 +321,32 @@ function Playlist({media, close}: {media: NonNullable<Playback['media']>; close:
       </section>
     </div>
   </LiquidGlass>
+}
+
+function NearbyTracks({media}: {media: NonNullable<Playback['media']>}) {
+  const {queue, history = [], forward = []} = media
+  const before = queue?.previous ?? []
+  const next = queue?.next ?? forward
+  const tracks = [before.at(-2) ?? history[1], before.at(-1) ?? history[0], media, next[0], next[1]]
+  return <div id="playlist" aria-label="Плейлист" role="region" aria-live="polite"><ol>
+    {tracks.map((track, i) => {
+      const current = i === 2
+      const label = current ? 'Сейчас' : i < 2 ? 'Прошлый трек' : 'Следующий трек'
+      return <li key={i} aria-current={current ? 'true' : undefined}>
+        <span className="queue-mark" aria-hidden="true">
+          {current ? <i className="equalizer"><i/><i/><i/><i/><i/></i> : <i/>}
+        </span>
+        <span className="queue-label">{label}</span>
+        {track ? <>
+          <div><strong title={track.title}>{track.title}</strong>
+            {track.artist && <small title={track.artist}>{track.artist}</small>}</div>
+          {!!track.duration && <time>{ms(track.duration)}</time>}
+        </> : <span className="queue-empty" title={i < 2 ? 'Нет в истории' : queue ? 'Нет в очереди' : 'Очередь недоступна'}>
+          {['Два трека назад','Предыдущий трек','','Следующий трек','Через один трек'][i]}
+        </span>}
+      </li>
+    })}
+  </ol></div>
 }
 
 function PlaybackPanel({player, glass, island, mode, artist, album}: {
@@ -363,6 +389,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [waitForPlay, wait] = useState(false)
   const [visible, show] = useState(true)
   const [playlist, showPlaylist] = useState(false)
+  const queueAnchor = useRef<HTMLDivElement>(null)
+  const phoneList = android && playlist
   const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget' | 'duet' | 'edit'>(false)
   const [choosing, chooseService] = useState(false)
   const service = services.find(item => item.id === config.music.streamingService)
@@ -423,7 +451,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const button = useRef<HTMLDivElement>(null)
   function closePlaylist() {
     showPlaylist(false)
-    button.current?.querySelector<HTMLButtonElement>('[aria-controls="playlist"]')?.focus()
+    const anchor = android ? button : queueAnchor
+    anchor.current?.querySelector<HTMLButtonElement>('[aria-controls="playlist"]')?.focus()
   }
   const closeMenu = () => { more(false); button.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus() }
   function backToMenu() {
@@ -460,14 +489,18 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     void afterSave()
   }
   useEffect(() => {
-    if (!menu) return
-    const outside = (e: globalThis.PointerEvent) => { if (!button.current?.contains(e.target as Node)) more(false) }
+    if (!menu && (!playlist || android)) return
+    const outside = (e: globalThis.PointerEvent) => {
+      if (!button.current?.contains(e.target as Node)) more(false)
+      if (!android && !queueAnchor.current?.contains(e.target as Node) &&
+          !(e.target as Element).closest('.transport')) showPlaylist(false)
+    }
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
-  }, [menu])
+  }, [menu, playlist])
   const artist = media ? media.artist || lyrics.artist || appName(media.source) : ''
   const album = media?.album && media.album !== media.title && media.album !== artist ? media.album : ''
-  const layout = intro ? 'intro-host' : !media ? 'no-session' : visible || playlist ? 'split' : 'solo'
+  const layout = intro ? 'intro-host' : !media ? 'no-session' : visible || phoneList ? 'split' : 'solo'
   return <div ref={stage} tabIndex={-1} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
       (!intro && media && full ? ' full-lyrics' : '')}
     style={{'--art-color':tone.color, '--player-font':android && config.music.font === 'Georgia' ? 'serif' :
@@ -483,8 +516,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
         ? <PlaybackPanel player={session} glass={glass} island={island} mode={volumeStyle} artist={artist} album={album}/>
         : <SilentPanel settings={config.music}/>}/>}
     {!intro && <>
-    {!leaving && <Keyboard player={player} close={playlist && media ? closePlaylist : close} menu={!!menu} hide={typeof menu === 'string' ? backToMenu : closeMenu}
-      full={full} toggle={toggleLyrics}/>}
+    {!leaving && <Keyboard player={player} close={playlist && media ? closePlaylist : close} menu={!!menu}
+      hide={typeof menu === 'string' ? backToMenu : closeMenu} full={full && !playlist} toggle={toggleLyrics}/>}
     {choosing && <ServicePicker selected={service} close={() => chooseService(false)}
       choose={streamingService => {
         update('music', {streamingService})
@@ -518,6 +551,16 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     </div>
     {/* Only the atmosphere should appear in the refracted backdrop. */}
     <div className="player-tools" data-glass-skip="" inert={leaving}>
+      {!android && media && <div ref={queueAnchor} className="queue-anchor">
+        <LiquidGlass as="div" surface="control" className="queue-shell" data-open={playlist}>
+          <button type="button" aria-label="Плейлист" title={playlist ? 'Закрыть плейлист' : 'Плейлист'}
+            aria-expanded={playlist} aria-controls={playlist ? 'playlist' : undefined}
+            onClick={() => { more(false); showPlaylist(!playlist) }}>
+            <ListMusic aria-hidden="true"/><span>Плейлист</span><X aria-hidden="true"/>
+          </button>
+          <div className="queue-content" inert={!playlist} aria-hidden={!playlist}><NearbyTracks media={media}/></div>
+        </LiquidGlass>
+      </div>}
       {media && !lyricsOnly && <div className="source-name">
         <i className="equalizer" aria-hidden="true"><i/><i/><i/><i/><i/></i>
         <span>{appName(media.source)}</span>
@@ -525,24 +568,24 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       <div className="player-actions">
         {example && !lyricsOnly && <LiquidGlass as="button" surface="action" className="leave-example" onClick={() => showExample(false)}>Выйти из примера</LiquidGlass>}
         <div ref={button} className="menu-anchor">
-          <LiquidGlass as="toolbar" aria-label="Текст, плейлист и настройки" material="clear" tint={.48} className="lyrics-tools">
+          <LiquidGlass as="toolbar" aria-label={android ? 'Текст, плейлист и настройки' : 'Текст и настройки'} material="clear" tint={.48} className="lyrics-tools">
             {!lyricsOnly && <GlassButtonGroupItem className="full-lyrics-key" aria-label="Фулл текст" aria-pressed={full}
               disabled={!media || !canFocus} aria-keyshortcuts="F" onClick={toggleLyrics}
               title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
               <AlignCenter/><span>Фулл текст</span>
             </GlassButtonGroupItem>}
-            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && playlist} aria-label="Плейлист"
+            {android && !lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && playlist} aria-label="Плейлист"
               aria-controls={media && playlist ? 'playlist' : undefined} title="Плейлист"
               onClick={() => { more(false); if (full) toggle(); showPlaylist(!playlist) }}>
               <ListMusic/>
             </GlassButtonGroupItem>}
-            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full && !playlist} aria-label="Текст песни"
-              onClick={() => { more(false); showPlaylist(false); if (full) toggleLyrics(); else show(playlist || !visible) }}
-              title={!media ? 'Текст песни' : full ? 'Текст с обложкой' : visible && !playlist ? 'Скрыть текст' : 'Показать текст'}>
+            {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full && !phoneList} aria-label="Текст песни"
+              onClick={() => { more(false); showPlaylist(false); if (full) toggleLyrics(); else show(phoneList || !visible) }}
+              title={!media ? 'Текст песни' : full ? 'Текст с обложкой' : visible && !phoneList ? 'Скрыть текст' : 'Показать текст'}>
               <MessageSquareQuote/>
             </GlassButtonGroupItem>}
             <GlassButtonGroupItem aria-label="Настройки плеера" title="Настройки плеера"
-              aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => more(!menu)}>
+              aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => { if (!android) showPlaylist(false); more(!menu) }}>
               <Ellipsis/>
             </GlassButtonGroupItem>
           </LiquidGlass>
@@ -706,7 +749,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             artist={artist} album={album}/>
         </div>
       </Activity>
-      {playlist ? <Playlist key={media.source} media={media} close={closePlaylist}/> : visible && (lyrics.status === 'ready'
+      {phoneList ? <AndroidPlaylist key={media.source} media={media} close={closePlaylist}/> : visible && (lyrics.status === 'ready'
           ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}
               layout={duet.layout} swap={!!config.music.duetSwap} names={!!config.music.duetNames}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}

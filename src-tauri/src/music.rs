@@ -191,8 +191,9 @@ fn track_artist(prop: &Properties) -> String {
 }
 
 #[tauri::command]
-pub async fn media_state(app: AppHandle) -> Result<Value> {
-    on_media(app, |manager| {
+pub async fn media_state(app: AppHandle, queue: Option<bool>) -> Result<Value> {
+    let stamp = std::time::Instant::now();
+    let mut media = on_media(app.clone(), |manager| {
         let Some(s) = current(&manager)? else {return Ok(Value::Null)};
         let info = s.GetPlaybackInfo().map_err(err)?;
         // Windows can retain the previous title after the source stops.
@@ -231,7 +232,16 @@ pub async fn media_state(app: AppHandle) -> Result<Value> {
                 "repeat": controls.IsRepeatEnabled().unwrap_or(false)
             }
         }))
-    }).await
+    }).await?;
+    if !media.is_null() {
+        if let Ok(mut history) = app.state::<Mutex<crate::playlist::History>>().lock() {
+            history.observe(&mut media, stamp);
+        }
+        if queue == Some(true) {
+            media["queue"] = json!(app.state::<crate::playlist::Spotify>().read(&media));
+        }
+    }
+    Ok(media)
 }
 
 // Deezer's search endpoint doesn't expose its JSON to WebView fetch. Only
@@ -313,6 +323,36 @@ mod tests {
         assert_eq!(timeline(0., 180., 179.5, 1.), (180., 180.));
         assert_eq!(timeline(0., 180., 0., 260.), (0., 180.));
         assert_eq!(timeline(0., 0., 50., 1.), (0., 0.));
+    }
+
+    #[test]
+    #[ignore = "Needs Spotify as the current Windows session, a paired extension and VITRA closed"]
+    fn paired_queue_probe() {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.unwrap();
+        let _apartment = Apartment;
+        let manager = SessionManager::RequestAsync().and_then(|op| op.join()).unwrap();
+        let session = current(&manager).unwrap().unwrap();
+        let prop = session.TryGetMediaPropertiesAsync().and_then(|op| op.join()).unwrap();
+        let media = json!({
+            "source":session.SourceAppUserModelId().unwrap().to_string(),
+            "title":prop.Title().unwrap().to_string(),
+            "artist":track_artist(&prop),
+        });
+        let bridge = crate::playlist::Spotify::default();
+        bridge.start(&std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap())
+            .join("local.vitra.widgets/spotify-queue.key"));
+        for _ in 0..30 {
+            if let Some(q) = bridge.read(&media) {
+                for side in ["previous","next"] {
+                    let tracks = q[side].as_array().unwrap();
+                    assert!(tracks.len() <= 2);
+                    eprintln!("{side}: {}", tracks.iter().filter(|t| t["title"].is_string()).count());
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+        panic!("No matching queue");
     }
 
     #[test]
@@ -405,7 +445,12 @@ pub async fn media_action(
     action: String,
     at: Option<f64>,
 ) -> Result<()> {
-    on_media(app, move |manager| {
+    let previous = (action == "previous").then(|| source.clone());
+    let history = app.state::<Mutex<crate::playlist::History>>();
+    if let Some(id) = &previous {
+        history.lock().map_err(err)?.previous(id, true);
+    }
+    let result = on_media(app.clone(), move |manager| {
         let s = checked_session(&manager, &source)?;
         let op = match action.as_str() {
             "toggle" => {
@@ -461,5 +506,9 @@ pub async fn media_action(
             Err("Приложение отклонило команду".into())
         }
     })
-    .await
+    .await;
+    if let Some(id) = previous.filter(|_| result.is_err()) {
+        history.lock().map_err(err)?.previous(&id, false);
+    }
+    result
 }
