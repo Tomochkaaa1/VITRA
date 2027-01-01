@@ -7,6 +7,14 @@ import { bounds, defaults, type Display, fontsFor, native, readNote, report, typ
 
 const lavender = '#a38aff'
 const webgl = !!document.createElement('canvas').getContext('webgl2')
+export function preparePlayerSwitches() {
+  if (!webgl || document.documentElement.dataset.glassRenderer === 'css' || !window.requestIdleCallback) return
+  const idle = requestIdleCallback(() => {
+    void import('./components/liquid-glass/controls/glass/runtime')
+      .then(({getGlassRuntime}) => getGlassRuntime()).catch(() => {})
+  })
+  return () => cancelIdleCallback(idle)
+}
 type Edit = (patch: Partial<Widget>) => void
 export function Toggle({
   label,

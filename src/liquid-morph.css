@@ -1,0 +1,25 @@
+button[data-morph-trigger] { touch-action:none; user-select:none }
+[data-morph-trigger] > svg:first-child { opacity:var(--morph-icon,1) }
+.queue-shell[data-morphing=liquid] button { background:none; transition:none; outline:none }
+.music-stage [data-morph-hot] { background:#ffffff31!important; box-shadow:inset 0 0 0 1px #ffffff42 }
+.music-stage [data-morphing=liquid] {
+  isolation:isolate; animation:none!important; transition:none!important;
+  background:transparent!important; border-color:transparent!important;
+  box-shadow:none!important; backdrop-filter:none!important;
+}
+[data-morphing=liquid]::before,[data-morphing=liquid]::after,[data-morphing=liquid] > .liquid-optics { visibility:hidden }
+.music-stage [data-morphing] > .liquid-morph {
+  position:fixed; z-index:-1; inset:0 auto auto 0; width:0; height:0;
+  pointer-events:none; padding:0; overflow:visible
+}
+.liquid-morph > canvas,.liquid-morph > i { position:absolute; max-width:none; max-height:none }
+.liquid-morph > i[hidden] { display:none }
+.liquid-morph > i {
+  background:linear-gradient(145deg,#ffffff13,transparent 50%),var(--morph-color,#1b161dce);
+  backdrop-filter:blur(8px) saturate(1.3);
+  box-shadow:inset 0 1px 2px #ffffff68,inset 0 -1px 2px #ffffff36,0 8px 26px #0e061c40
+}
+.service-picker,.sync-setup,.no-session .text-menu { --morph-color:#191d16dc }
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  .liquid-morph > i { background:#201923; backdrop-filter:none; border:1px solid }
+}

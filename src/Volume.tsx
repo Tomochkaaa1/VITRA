@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { android, invoke } from './playerPlatform'
 import { appName } from './media'
+import { useLiquidMorph, useMorphPress } from './LiquidMorph'
 import { LiquidGlass } from './LiquidGlass'
 
 type Level = { level: number; muted: boolean }
@@ -93,6 +94,9 @@ export function Volume({mode, source, demo}: {mode: Mode; source: string; demo: 
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const slider = useRef<HTMLInputElement>(null)
+  const panel = () => root.current?.querySelector<HTMLElement>('.volume-pop')
+  const shown = useLiquidMorph(open, {panel, anchor:() => trigger.current, floating:true})
+  const press = useMorphPress(open, panel, () => expand(!open), () => expand(false), ratio => set(100 * ratio))
   const simple = mode === 'simple', vertical = mode === 'compact'
   const level = value?.level ?? 0
   const audible = value?.muted ? 0 : level
@@ -157,7 +161,7 @@ export function Volume({mode, source, demo}: {mode: Mode; source: string; demo: 
     style={{'--level':(preview ?? level)+'%'} as CSSProperties}>
     <div className="volume-track" aria-hidden="true"><div className="volume-fill"/></div>
     {!vertical && <div className="volume-thumb" aria-hidden="true"/>}
-    <input ref={slider} type="range" min="0" max="100" step="any" value={preview ?? level}
+    <input ref={slider} type="range" min="0" max="100" step="any" value={preview ?? level} data-glass-item=""
       disabled={!value} aria-label="Громкость" aria-orientation={vertical ? 'vertical' : 'horizontal'}
       aria-valuetext={value?.muted ? 'Звук выключен' : level + '%'}
       onPointerDown={e => {
@@ -180,8 +184,8 @@ export function Volume({mode, source, demo}: {mode: Mode; source: string; demo: 
   return <div ref={root} className={'volume-control vol-' + mode} title={title} data-muted={!!value?.muted}>
     {simple ? <>{muteKey}{range}<Speaker level={audible} side="max"/></> : <>
       <button ref={trigger} type="button" className="volume-button" aria-label="Регулятор громкости"
-        aria-expanded={open} onClick={() => expand(!open)}><Speaker level={audible}/></button>
-      {open && <LiquidGlass as="div" surface="popup" className="volume-pop" role="group" aria-label="Громкость">
+        aria-expanded={open} {...press}><Speaker level={audible}/></button>
+      {shown && <LiquidGlass as="div" surface="popup" className="volume-pop" role="group" aria-label="Громкость">
         {value ? <>
           {vertical ? <Speaker level={audible}/> : muteKey}
           {range}<span>{level}%</span>

@@ -82,7 +82,6 @@
 .service-picker[data-liquid] { background:#191d16c7 }
 /* Keep the forest tint even over very saturated cover art. */
 .music-stage:not(.no-session) .service-picker { --liquid-tone:saturate(.22) }
-.service-picker[open] { animation:music-in .22s ease-out }
 .lyrics-picker[data-liquid] { background:linear-gradient(145deg,#ffffff12,#f4c2ed06 62%),#1d1223ba }
 .artwork-dialog[data-liquid] { background:#221b27c9 }
 .picker-form button[data-liquid] { border-color:#ffffff20; background:#0e071862 }

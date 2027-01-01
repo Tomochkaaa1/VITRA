@@ -165,7 +165,7 @@ public final class PlayerActivity extends Activity {
                 }
             };
             switch (command) {
-                case "open_streaming_service": case "notification_settings": case "pin_widget": case "close": case "full_lyrics":
+                case "open_streaming_service": case "notification_settings": case "pin_widget": case "close": case "full_lyrics": case "morph_tick":
                     runOnUiThread(work); break;
                 case "deezer_covers": catalog.execute(work); break;
                 default: media.execute(work);
@@ -185,6 +185,7 @@ public final class PlayerActivity extends Activity {
     private Object execute(String command, JSONObject args) throws Exception {
         switch (command) {
             case "full_lyrics": fullLyrics(args.getBoolean("enabled")); break;
+            case "morph_tick": web.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); break;
             case "media_state": return Sessions.state(this,args.optBoolean("queue"));
             case "media_art": return Sessions.art(this,args);
             case "media_action": Sessions.action(this,args); break;

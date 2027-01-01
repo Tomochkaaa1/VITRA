@@ -23,7 +23,6 @@
 }
 .sync-setup::backdrop { background:#0c0d0b66; backdrop-filter:blur(8px) brightness(.77) saturate(.62) }
 .sync-setup form { padding:clamp(16px,5vw,30px) }
-.sync-setup[open] { animation:sync-enter .36s cubic-bezier(.15,.83,.3,1) }
 .sync-close {
   position:absolute; top:14px; right:14px; z-index:1;
   display:grid; place-items:center; width:34px; height:34px; border-radius:50%;
@@ -114,7 +113,6 @@
 .sync-save:hover { color:var(--shade); filter:brightness(1.07) }
 .music-stage .sync-setup button:focus-visible { outline-color:var(--ivory) }
 .sync-setup button:active,.sync-options label:active { transform:scale(.97) }
-@keyframes sync-enter { from { opacity:0; transform:translateY(12px) scale(.96) } }
 @keyframes sync-unpack { from { transform:translateX(-56%) } }
 @keyframes sync-turn { from { transform:rotate(-140deg) } }
 @keyframes sync-word {

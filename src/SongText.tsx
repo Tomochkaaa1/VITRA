@@ -163,7 +163,7 @@ export function TextPrompt({ lyrics, enable, load, find }: {
       {status === 'off' && <LiquidGlass as="trigger" onClick={enable} size="lg">Включить поиск</LiquidGlass>}
       {(status === 'error' || status === 'none') &&
         <LiquidGlass as="trigger" onClick={lyrics.reload} icon={<RotateCcw/>}>Повторить</LiquidGlass>}
-      <LiquidGlass as="button" surface="action" className="import-link" onClick={find}><Search/>Найти вручную</LiquidGlass>
+      <LiquidGlass as="button" surface="action" className="import-link" aria-haspopup="dialog" onClick={find}><Search/>Найти вручную</LiquidGlass>
       {status !== 'loading' &&
         <LiquidGlass as="button" surface="action" className="import-link" onClick={load}><FileUp/>Открыть файл</LiquidGlass>}
     </div>

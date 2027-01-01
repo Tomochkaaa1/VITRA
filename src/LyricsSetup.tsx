@@ -38,6 +38,7 @@ export const LyricsSetup = memo(function LyricsSetup({ initial, finish }: {
 
   return <LiquidGlass as="dialog" surface="panel" ref={dialog} className="sync-setup" data-mode={mode}
     aria-labelledby="sync-title" aria-describedby="sync-hint"
+    onClick={e => { if (e.target === e.currentTarget) finish(initial) }}
     onCancel={e => { e.preventDefault(); finish(initial) }}>
     <LyricsChoices mode={mode} select={select} submit={() => finish(mode)} cancel={() => finish(initial)}/>
   </LiquidGlass>

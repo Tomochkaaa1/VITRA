@@ -15,36 +15,48 @@ function bevelMap(width: number, height: number, radius: number) {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const ctx = canvas.getContext('2d')
+  // This small map is serialized once. Avoid a synchronous GPU readback
+  // while the first morph is drawing into the shared WebGL context.
+  const ctx = canvas.getContext('2d', {willReadFrequently:true})
   if (!ctx) return
-  const pixels = ctx.createImageData(width, height)
-  const { data } = pixels
-  // Same rounded bezel profile as Liquid Glass UI's engine.ts (MIT).
-  // The R/G channels encode the inward normal times the pull at the rim.
-  // Leave the flat centre neutral so it never distorts the entire scene.
-  for (let y = 0; y < height; y++) {
-    const dy = y + .5 - height / 2
-    const ny = Math.max(0, Math.abs(dy) - height / 2 + radius)
-    for (let x = 0; x < width; x++) {
-      const dx = x + .5 - width / 2
-      const nx = Math.max(0, Math.abs(dx) - width / 2 + radius)
-      const d = Math.sqrt(nx * nx + ny * ny)
-      const t = Math.min(1, d / radius)
-      const pull = d ? 127 * (1 - Math.sqrt(1 - t * t)) / d : 0
-      const i = (y * width + x) * 4
-      data[i] = 127.5 - Math.sign(dx) * nx * pull
-      data[i + 1] = 127.5 - Math.sign(dy) * ny * pull
-      data[i + 3] = 255
+  // Paint four edge profiles and quarter-domes with vector gradients. R/G
+  // encode the inward normal, neutral grey leaves the centre undistorted.
+  const neutral = 'rgb(128 128 0)'
+  ctx.fillStyle = neutral
+  ctx.fillRect(0,0,width,height)
+  for (let side=0; side<4; side++) {
+    const angle = side * Math.PI / 2
+    const w = side % 2 ? height : width, h = side % 2 ? width : height
+    const r = Math.min(radius, w/2, h/2)
+    ctx.save()
+    ctx.translate(width/2,height/2)
+    ctx.rotate(angle)
+    ctx.translate(-w/2,-h/2)
+    const edge = ctx.createLinearGradient(0,r,0,0)
+    const dome = ctx.createRadialGradient(r,r,0,r,r,r)
+    const normals = ctx.createConicGradient(0,r,r)
+    for (let i=0; i<=32; i++) {
+      const t = i/32, pull = 1 - Math.sqrt(1-t*t)
+      const normal = (a:number, n:number) => 'rgb(' + (128-127*Math.cos(a)*n) + ' ' + (128-127*Math.sin(a)*n) + ' 0)'
+      edge.addColorStop(t,normal(angle-Math.PI/2,pull))
+      dome.addColorStop(t,'rgb(128 128 0 / ' + (1-pull) + ')')
+      normals.addColorStop(t,normal(angle+t*2*Math.PI,1))
     }
+    ctx.fillStyle = edge
+    ctx.fillRect(r,0,w-2*r,r)
+    ctx.fillStyle = normals
+    ctx.fillRect(0,0,r,r)
+    ctx.fillStyle = dome
+    ctx.fillRect(0,0,r,r)
+    ctx.restore()
   }
-  ctx.putImageData(pixels, 0, 0)
   const url = canvas.toDataURL()
   if (shapes.size >= 24) shapes.delete(shapes.keys().next().value!)
   shapes.set(key, url)
   return url
 }
 
-const Refraction = memo(function Refraction({ interactive }: { interactive: boolean }) {
+export const Refraction = memo(function Refraction({ interactive }: { interactive: boolean }) {
   const staticGlass = useContext(StaticGlass)
   const id = 'liquid-' + useId()
   const optics = useRef<HTMLElement>(null)

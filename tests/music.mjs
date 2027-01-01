@@ -220,6 +220,76 @@ async function checkGlass(page) {
   console.log('PASS real edge refraction, undistorted centre and high contrast without WebGL')
 }
 
+async function checkMorph(driver, gpu) {
+  const p = await surface('player',1040,700,true,'lines',false,false,driver)
+  const key = btn(p,'Настройки плеера'), list = btn(p,'Плейлист')
+  const wait = () => p.locator('.liquid-morph').first().waitFor({state:'detached'})
+  await key.click()
+  assert.equal(await p.locator('.liquid-morph').count(),0)
+  await p.keyboard.press('Escape')
+  await p.emulateMedia({reducedMotion:'no-preference'})
+  for (const [trigger,selector] of [[key,'.text-menu'],[list,'.queue-shell']]) {
+    const pane = p.locator(selector)
+    const frames = await trigger.evaluate(async (button,gpu)=>{
+      const start = performance.now()
+      button.click()
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      const layer = document.querySelector('.liquid-morph')
+      if (!layer?.querySelector(gpu ? 'canvas' : 'i')) throw Error('Missing liquid surface')
+      const times = []
+      while (layer.isConnected && performance.now()-start<3000) {
+        await new Promise(resolve=>requestAnimationFrame(resolve))
+        times.push(performance.now()-start)
+      }
+      return times
+    },gpu)
+    assert(frames.length>1 && frames.at(-1)<3000)
+    console.log(gpu?'WebGL2':'CSS',selector,frames.length,'frames in',Math.round(frames.at(-1)),'ms')
+    assert.equal(await pane.locator('.liquid-morph').count(),0)
+    await trigger.evaluate(async button=>{
+      for (let i=0;i<4;i++) {
+        button.click()
+        await new Promise(resolve=>setTimeout(resolve,55))
+      }
+    })
+    await wait()
+    assert.equal(await trigger.getAttribute('aria-expanded'),'true')
+    await p.keyboard.press('Escape')
+    await wait()
+    assert.equal(await trigger.getAttribute('aria-expanded'),'false')
+    assert(await trigger.evaluate(b=>b===document.activeElement))
+  }
+  await key.hover()
+  await p.mouse.down()
+  const duet = btn(p,'Duet Mode')
+  await duet.hover()
+  assert.equal(await duet.getAttribute('data-morph-hot'),'')
+  await p.mouse.up()
+  await btn(p,'Назад к настройкам').waitFor()
+  await btn(p,'Закрыть меню').click()
+  await wait()
+  await key.hover()
+  await p.mouse.down()
+  await duet.waitFor()
+  await p.mouse.move(8,340)
+  await p.mouse.up()
+  await p.locator('.text-menu').waitFor({state:'detached'})
+  await p.setViewportSize({width:320,height:480})
+  await key.tap()
+  await wait()
+  const box = await p.locator('.text-menu').boundingBox()
+  assert(box.x>=0 && box.y>=0 && box.x+box.width<=320 && box.y+box.height<=480)
+  await p.locator('.choose-service').tap()
+  await p.locator('dialog .liquid-morph').waitFor({state:'attached'})
+  await wait()
+  await btn(p,'Яндекс Музыка').tap()
+  await p.locator('dialog').waitFor({state:'detached'})
+  assert.equal(await p.evaluate(()=>localStorage.mockService),'yandex')
+  assert.equal((await calls(p,'media_action')).length,0)
+  await p.close()
+  console.log('PASS liquid panels, reversal, gesture select/cancel, keyboard, small screen and source')
+}
+
 async function checkPlaylist() {
   const p = await surface('player',1280,800)
   await btn(p,'Воспроизвести').waitFor()
@@ -1040,7 +1110,8 @@ try {
   await checkDesktopGlass()
   await checkMiniGlass(browser,false)
   const gpu=await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']})
-  try { await checkMiniGlass(gpu,true) } finally { await gpu.close() }
+  try { await checkMiniGlass(gpu,true); await checkMorph(gpu,true) } finally { await gpu.close() }
+  await checkMorph(browser,false)
   await checkIntro()
   const gallery=await surface('',1320,860,false)
   const pickFont=gallery.locator('.font select')

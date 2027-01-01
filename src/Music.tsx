@@ -6,7 +6,8 @@ import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, Messa
   Repeat, Repeat1, Shuffle, Search, X, Music2, ListMusic, History, UsersRound, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
 import { IdlePlayer, openAccess, ServicePicker, services } from './Streaming'
 import { android, invoke } from './playerPlatform'
-import { LiquidGlass } from './LiquidGlass'
+import { MorphDialog, useLiquidMorph, useMorphPress } from './LiquidMorph'
+import { LiquidGlass, Refraction } from './LiquidGlass'
 import { GlassButtonGroupItem } from './components/liquid-glass/glass-button-group'
 import { GlassCard } from './components/liquid-glass/glass-card'
 import { followGlass } from './components/liquid-glass/glass-layer'
@@ -15,7 +16,7 @@ import '@fontsource/rubik/500.css'
 import '@fontsource/rubik/600.css'
 import '@fontsource/rubik/700.css'
 import '@fontsource/rubik/800.css'
-import { Slider, Toggle } from './Controls'
+import { preparePlayerSwitches, Slider, Toggle } from './Controls'
 import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, playerFont, report, type Config, type Update, type Widget } from './model'
 import { useMedia, usePlaybackTime, appName, openPlayer, type Action, type Playback, type PlaylistTrack } from './media'
 import { SongText, TextPrompt, useLyrics } from './SongText'
@@ -62,6 +63,7 @@ function SurfaceSettings({title, children, reset, back, close}: {
   const first = useRef<HTMLButtonElement>(null)
   useEffect(() => { first.current?.focus({preventScroll:true}) },[])
   return <section id="player-settings" className="text-menu panel-settings" aria-label={title}>
+    <Refraction interactive/>
     <div className="row">
       <button ref={first} onClick={back} aria-label="Назад к настройкам"><ChevronLeft/></button>
       <strong>{title}</strong>
@@ -212,7 +214,7 @@ function ArtworkDialog({player, close, online, update}: {
   const file = useRef<HTMLInputElement>(null)
   const [warning, warn] = useState('')
   const {art,cover,save} = player
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = box.current!
     dialog.showModal()
     return () => dialog.close()
@@ -390,8 +392,22 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [visible, show] = useState(true)
   const [playlist, showPlaylist] = useState(false)
   const queueAnchor = useRef<HTMLDivElement>(null)
-  const phoneList = android && playlist
   const [menu, more] = useState<boolean | 'glass' | 'island' | 'widget' | 'duet' | 'edit'>(false)
+  useEffect(preparePlayerSwitches, [])
+  const button = useRef<HTMLDivElement>(null)
+  const settingsPanel = () => button.current?.querySelector<HTMLElement>('#player-settings')
+  const settingsKey = () => button.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')
+  const menuPage = useLiquidMorph(menu, {panel:settingsPanel, anchor:settingsKey, floating:true})
+  const listPanel = () => android ? document.querySelector<HTMLElement>('.music-stage .playlist') :
+    queueAnchor.current?.querySelector<HTMLElement>('.queue-shell')
+  const listKey = () => android ? button.current?.querySelector<HTMLButtonElement>('.playlist-key') :
+    queueAnchor.current?.querySelector<HTMLButtonElement>('button')
+  const listShown = useLiquidMorph(playlist, {
+    panel:listPanel, anchor:() => android ? listKey() : queueAnchor.current,
+    items:android ? '.playlist-head,.playlist-scroll :is(h3,li,p)' : ':scope > button > :not(:first-child),.queue-content li',
+  })
+  const phoneList = android && listShown
+  const dialogAnchor = useRef<DOMRect | null>(null)
   const [choosing, chooseService] = useState(false)
   const service = services.find(item => item.id === config.music.streamingService)
   const glass = {...defaultPlayerGlass,...config.music.playerGlass}
@@ -448,13 +464,31 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const [lookup, setLookup] = useState<string | null>(null)
   useEffect(() => { setLookup(null) }, [lyrics.key, fake])
   const file = useRef<HTMLInputElement>(null)
-  const button = useRef<HTMLDivElement>(null)
   function closePlaylist() {
     showPlaylist(false)
-    const anchor = android ? button : queueAnchor
-    anchor.current?.querySelector<HTMLButtonElement>('[aria-controls="playlist"]')?.focus()
+    listKey()?.focus({preventScroll:true})
   }
-  const closeMenu = () => { more(false); button.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus() }
+  const closeMenu = () => { more(false); settingsKey()?.focus({preventScroll:true}) }
+  const settingsPress = useMorphPress(!!menu, settingsPanel, () => {
+    if (!android) showPlaylist(false)
+    more(!menu)
+  }, closeMenu)
+  const listPress = useMorphPress(playlist, listPanel, () => {
+    more(false)
+    if (android && full) toggle()
+    showPlaylist(!playlist)
+  }, closePlaylist)
+  const dialog = () => stage.current?.querySelector<HTMLDialogElement>('dialog[open]')
+  const servicePress = useMorphPress(choosing, dialog, () => {
+    dialogAnchor.current = settingsPanel()?.querySelector('.choose-service')?.getBoundingClientRect() ?? null
+    closeMenu()
+    chooseService(true)
+  }, () => chooseService(false))
+  const priorityPress = useMorphPress(setup, dialog, () => {
+    dialogAnchor.current = settingsPanel()?.querySelector('.choose-sync')?.getBoundingClientRect() ?? null
+    closeMenu()
+    showSetup(true)
+  }, () => showSetup(false))
   function backToMenu() {
     if (menu==='edit') {
       more('duet')
@@ -489,11 +523,11 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     void afterSave()
   }
   useEffect(() => {
-    if (!menu && (!playlist || android)) return
+    if (!menu && !playlist) return
     const outside = (e: globalThis.PointerEvent) => {
       if (!button.current?.contains(e.target as Node)) more(false)
-      if (!android && !queueAnchor.current?.contains(e.target as Node) &&
-          !(e.target as Element).closest('.transport')) showPlaylist(false)
+      if (!listKey()?.contains(e.target as Node) && !listPanel()?.contains(e.target as Node) &&
+          !(e.target as Element).closest('.transport,.menu-anchor,dialog')) showPlaylist(false)
     }
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
@@ -501,7 +535,10 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const artist = media ? media.artist || lyrics.artist || appName(media.source) : ''
   const album = media?.album && media.album !== media.title && media.album !== artist ? media.album : ''
   const layout = intro ? 'intro-host' : !media ? 'no-session' : visible || phoneList ? 'split' : 'solo'
-  return <div ref={stage} tabIndex={-1} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
+  return <div ref={stage} onClickCapture={e => {
+    const key = (e.target as Element).closest('button[aria-haspopup=dialog]')
+    if (key) dialogAnchor.current = key.getBoundingClientRect()
+  }} tabIndex={-1} className={'music-stage ' + layout + (media?.playing ? ' playing' : '') +
       (!intro && media && full ? ' full-lyrics' : '')}
     style={{'--art-color':tone.color, '--player-font':android && config.music.font === 'Georgia' ? 'serif' :
       android && config.music.font === 'Consolas' ? 'monospace' : playerFont(config.music.font)} as CSSProperties}>
@@ -518,23 +555,25 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     {!intro && <>
     {!leaving && <Keyboard player={player} close={playlist && media ? closePlaylist : close} menu={!!menu}
       hide={typeof menu === 'string' ? backToMenu : closeMenu} full={full && !playlist} toggle={toggleLyrics}/>}
-    {choosing && <ServicePicker selected={service} close={() => chooseService(false)}
-      choose={streamingService => {
-        update('music', {streamingService})
-        void afterSave()
-        chooseService(false)
-      }}/>}
-    {media && setup && !choosing && <LyricsSetup initial={priority} finish={value => {
-      if (config.music.lyricsPriority !== value) {
-        update('music', {lyricsPriority:value})
-        void afterSave()
-      }
-      showSetup(false)
-    }}/>}
-    {player.canSave && editingArt === player.identity && <ArtworkDialog player={player} close={() => editArt('')}
-      online={!!config.music.onlineArt} update={update}/>}
-    {media && lookup === lyrics.key && !fake && <LyricsPicker priority={priority} song={media}
-      pick={lyrics.pick} close={() => setLookup(null)}/>}
+    <MorphDialog anchor={() => dialogAnchor.current}>
+      {choosing ? <ServicePicker selected={service} close={() => chooseService(false)}
+        choose={streamingService => {
+          update('music', {streamingService})
+          void afterSave()
+          chooseService(false)
+        }}/> :
+      media && setup ? <LyricsSetup initial={priority} finish={value => {
+        if (config.music.lyricsPriority !== value) {
+          update('music', {lyricsPriority:value})
+          void afterSave()
+        }
+        showSetup(false)
+      }}/> :
+      player.canSave && editingArt === player.identity ? <ArtworkDialog player={player} close={() => editArt('')}
+        online={!!config.music.onlineArt} update={update}/> :
+      media && lookup === lyrics.key && !fake ? <LyricsPicker priority={priority} song={media}
+        pick={lyrics.pick} close={() => setLookup(null)}/> : null}
+    </MorphDialog>
     {media && !fake && <input hidden ref={file} type="file" accept=".lrc,.txt" aria-label="Файл с текстом"
       onChange={e => { showPlaylist(false); show(true); void lyrics.importFile(e.target.files?.[0]); e.target.value = '' }}/>}
     <div className={'atmosphere' + (tone.light ? ' light' : '')} aria-hidden="true"
@@ -548,14 +587,16 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
         const [r,g,b] = ctx.getImageData(0,0,1,1).data
         setTone({light:r*.213 + g*.715 + b*.072 > 155, color:[r,g,b].join(' '), cover:backdrop})
       }}/>}
+      <div className="atmosphere-shade" data-glass-skip=""/>
     </div>
     {/* Only the atmosphere should appear in the refracted backdrop. */}
     <div className="player-tools" data-glass-skip="" inert={leaving}>
       {!android && media && <div ref={queueAnchor} className="queue-anchor">
-        <LiquidGlass as="div" surface="control" className="queue-shell" data-open={playlist}>
+        <LiquidGlass as="div" surface="control" className="queue-shell" data-open={listShown}>
+          {listShown && <Refraction interactive/>}
           <button type="button" aria-label="Плейлист" title={playlist ? 'Закрыть плейлист' : 'Плейлист'}
             aria-expanded={playlist} aria-controls={playlist ? 'playlist' : undefined}
-            onClick={() => { more(false); showPlaylist(!playlist) }}>
+            {...listPress}>
             <ListMusic aria-hidden="true"/><span>Плейлист</span><X aria-hidden="true"/>
           </button>
           <div className="queue-content" inert={!playlist} aria-hidden={!playlist}><NearbyTracks media={media}/></div>
@@ -574,9 +615,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               title={full ? 'Вернуть обложку (F)' : 'Фулл текст (F)'}>
               <AlignCenter/><span>Фулл текст</span>
             </GlassButtonGroupItem>}
-            {android && !lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && playlist} aria-label="Плейлист"
+            {android && !lyricsOnly && <GlassButtonGroupItem className="playlist-key" disabled={!media} aria-pressed={!!media && playlist} aria-label="Плейлист"
               aria-controls={media && playlist ? 'playlist' : undefined} title="Плейлист"
-              onClick={() => { more(false); if (full) toggle(); showPlaylist(!playlist) }}>
+              {...listPress}>
               <ListMusic/>
             </GlassButtonGroupItem>}
             {!lyricsOnly && <GlassButtonGroupItem disabled={!media} aria-pressed={!!media && visible && !full && !phoneList} aria-label="Текст песни"
@@ -585,16 +626,16 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <MessageSquareQuote/>
             </GlassButtonGroupItem>}
             <GlassButtonGroupItem aria-label="Настройки плеера" title="Настройки плеера"
-              aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} onClick={() => { if (!android) showPlaylist(false); more(!menu) }}>
+              aria-expanded={!!menu} aria-controls={menu ? 'player-settings' : undefined} {...settingsPress}>
               <Ellipsis/>
             </GlassButtonGroupItem>
           </LiquidGlass>
-          {menu === 'edit' && <SurfaceSettings title="Правка партий" close={closeMenu} back={backToMenu}>
+          {menuPage === 'edit' && <SurfaceSettings title="Правка партий" close={closeMenu} back={backToMenu}>
             {duet.edit ? <DuetEditor key={duet.edit.id} now={editorPosition.current} sheet={lyrics.sheet}
               layout={duet.layout} artists={duet.artists} edits={duet.edit.edits} apply={duet.apply}/> :
               <p>Партии доступны после загрузки текста.</p>}
           </SurfaceSettings>}
-          {menu === 'duet' && <SurfaceSettings title="Duet Mode" close={closeMenu} back={backToMenu}>
+          {menuPage === 'duet' && <SurfaceSettings title="Duet Mode" close={closeMenu} back={backToMenu}>
             <div className="duet-detail">
               <div className="player-options duet-options" role="group" aria-label="Режим диалога">
                 <button aria-pressed={automatic} onClick={()=>update('music',{duetMode:'auto'})}>Автоматически</button>
@@ -630,17 +671,17 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               {duet.custom && <button onClick={duet.remove}><Trash2/>Убрать разметку</button>}
             </>}
           </SurfaceSettings>}
-          {menu === 'glass' && <SurfaceSettings title="Стекло панели" reset={() => setGlass(defaultPlayerGlass)} close={closeMenu} back={backToMenu}>
+          {menuPage === 'glass' && <SurfaceSettings title="Стекло панели" reset={() => setGlass(defaultPlayerGlass)} close={closeMenu} back={backToMenu}>
             <Slider label="Прозрачность" value={glass.transparency} change={transparency => setGlass({transparency})}/>
             <Slider label="Размытие" value={glass.blur} max={40} unit=" px" change={blur => setGlass({blur})}/>
             <Slider label="Интенсивность стекла" value={glass.intensity} change={intensity => setGlass({intensity})}/>
           </SurfaceSettings>}
-          {menu === 'island' && <SurfaceSettings title="Островок" reset={() => setIsland(defaultPlayerIsland)} close={closeMenu} back={backToMenu}>
+          {menuPage === 'island' && <SurfaceSettings title="Островок" reset={() => setIsland(defaultPlayerIsland)} close={closeMenu} back={backToMenu}>
             <Slider label="Матовость" value={island.matte} change={matte => setIsland({matte})}/>
             <Slider label="Прозрачность" value={island.transparency} change={transparency => setIsland({transparency})}/>
             <Slider label="Блики" value={island.rim} change={rim => setIsland({rim})}/>
           </SurfaceSettings>}
-          {android && menu === 'widget' && <SurfaceSettings title="Виджет" close={closeMenu} back={backToMenu}
+          {android && menuPage === 'widget' && <SurfaceSettings title="Виджет" close={closeMenu} back={backToMenu}
             reset={() => update('music',{panel:true,transparency:40,blur:22,glass:78,font:'Rubik'})}>
             <Toggle label="Подложка" on={config.music.panel} change={panel => update('music',{panel})}/>
             <Slider label="Прозрачность" value={config.music.transparency} change={transparency => update('music',{transparency})}/>
@@ -654,7 +695,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             </label>
             <button onClick={() => invoke('pin_widget').catch(report)}>Добавить на главный экран</button>
           </SurfaceSettings>}
-          {menu === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
+          {menuPage === true && <section id="player-settings" className="text-menu" aria-label="Настройки плеера">
+            <Refraction interactive/>
             <div className="row"><strong>Настройки плеера</strong><button onClick={closeMenu} aria-label="Закрыть меню"><X size={18}/></button></div>
             {lyricsOnly && <button className="open-panel-settings" onClick={toggleLyrics}>
               <Minimize/>Вернуться к плееру
@@ -662,7 +704,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             <button className="open-panel-settings" data-surface="duet" aria-label="Duet Mode" aria-describedby="duet-status" onClick={()=>more('duet')}>
               <UsersRound/>Duet Mode<small id="duet-status">{duetStatus}</small><ChevronRight/>
             </button>
-            {(native || android) && <button className="choose-service" aria-haspopup="dialog" onClick={() => { closeMenu(); chooseService(true) }}>
+            {(native || android) && <button className="choose-service" aria-haspopup="dialog" {...servicePress}>
               <Music2/>Стриминговый сервис<small>{service?.name || 'Выбрать'}</small><ChevronRight/>
             </button>}
             {android && <>
@@ -701,14 +743,14 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               <p id="translation-info">При включении VITRA отправляет строки в Google Переводчик, в том числе из ваших файлов LRC и TXT.</p>
             </div>
             {media && <>
-              <button className="choose-sync" aria-haspopup="dialog" onClick={() => { closeMenu(); showSetup(true) }}>
+              <button className="choose-sync" aria-haspopup="dialog" {...priorityPress}>
                 <MessageSquareQuote/>Приоритет поиска
                 <small>{priority === 'words' ? 'По словам' : 'По строкам'}</small><ChevronRight/>
               </button>
               {!fake && <>
                 <Toggle label="Искать в LRCLIB" on={online} change={setOnline}/>
                 <p>Для автопоиска в LRCLIB передаются название песни и исполнитель.</p>
-                {!lyrics.local && <button onClick={find}><Search/>Найти текст</button>}
+                {!lyrics.local && <button aria-haspopup="dialog" onClick={find}><Search/>Найти текст</button>}
                 {lyrics.source && <p>{lyrics.source} · {lyrics.sheet.lines.some(l => l.words) ? 'По словам' :
                   lyrics.sheet.timed ? 'По строкам' : 'Без меток'}</p>}
                 {lyrics.picked && <button onClick={() => { lyrics.reload(); more(false) }}>

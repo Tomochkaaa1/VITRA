@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, LoaderCircle, Search, X } from 'lucide-react'
 import { LiquidGlass } from './LiquidGlass'
 import { fetchPlain, findRecordings, normalizeSong, readRecording, timing, type LyricsPriority, type Recording, type Song } from './lyrics'
@@ -7,7 +7,7 @@ import type { Choice } from './SongText'
 const clock = (s: number) => !s ? '' : Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0')
 const kind = ['', 'Без меток', 'По строкам', 'По словам']
 
-export function LyricsPicker({song, priority, pick, close}: {
+export function LyricsPicker({song, priority, pick, close: dismiss}: {
   song: Song; priority: LyricsPriority; pick: (item: Choice) => void; close: () => void
 }) {
   const [initial] = useState(() => normalizeSong(song))
@@ -18,7 +18,7 @@ export function LyricsPicker({song, priority, pick, close}: {
   const [message, notify] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const active = useRef<AbortController | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const box = dialog.current!
     box.showModal()
     box.querySelector('input')?.select()
@@ -28,6 +28,11 @@ export function LyricsPicker({song, priority, pick, close}: {
   const canSearch = !!(title.trim() || artist.trim())
   const canGetText = !!(title.trim() && artist.trim())
 
+  function close() {
+    active.current?.abort()
+    active.current = null
+    dismiss()
+  }
   function edit() {
     active.current?.abort()
     active.current = null
@@ -48,14 +53,14 @@ export function LyricsPicker({song, priority, pick, close}: {
         results([])
         const target = {...initial, title:title.trim(), artist:artist.trim()}
         const list = await findRecordings(target, ctl.signal, priority)
-        if (ctl.signal.aborted) return
+        if (ctl.signal.aborted || dialog.current?.inert) return
         results(list)
         if (!list.length) notify('В LRCLIB ничего не нашлось. Проверьте название песни и исполнителя.')
       } else {
         const plain = action === 'plain'
         const {text,recording} = plain ? {text:await fetchPlain(artist,title,ctl.signal), recording:undefined}
           : await readRecording(action,ctl.signal)
-        if (ctl.signal.aborted) return
+        if (ctl.signal.aborted || dialog.current?.inert) return
         if (!text) { notify('У этой записи нет текста. Выберите другую версию.'); return }
         pick({text, recording, source:api, title:plain ? title.trim() : action.trackName, artist:plain ? artist.trim() : action.artistName})
         close()
@@ -70,7 +75,7 @@ export function LyricsPicker({song, priority, pick, close}: {
     }
   }
 
-  return <LiquidGlass as="dialog" surface="panel" className="lyrics-picker" ref={dialog} aria-labelledby="finder-title" onCancel={close}
+  return <LiquidGlass as="dialog" surface="panel" className="lyrics-picker" ref={dialog} aria-labelledby="finder-title" onCancel={e => { e.preventDefault(); close() }}
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="picker-body">
       <div className="picker-head">
