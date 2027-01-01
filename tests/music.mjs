@@ -1756,7 +1756,7 @@ try {
   console.log('PASS desktop open, drag, compact controls, seek, time hint, disabled sources, sizes')
   const ya=await surface('player',1920,1080)
   await ya.locator('.vol-simple input:enabled').waitFor()
-  await ya.evaluate(async color=>{
+  const yandexTrack = () => ya.evaluate(async color=>{
     const canvas=new OffscreenCanvas(150,150)
     const ctx=canvas.getContext('2d')
     ctx.fillStyle=color
@@ -1765,6 +1765,7 @@ try {
     Object.assign(window.track,{source:'ru.yandex.desktop.music',artist:'VITRA, Гость',album:'Яндекс Музыка',duration:108})
     window.dispatchEvent(new Event('focus'))
   },artColor)
+  await yandexTrack()
   await ya.locator('.source-name').filter({hasText:'Яндекс Музыка'}).waitFor()
   await ya.locator('.vol-simple input:enabled').press('ArrowLeft')
   await ya.waitForFunction(()=>window.volume.level===67)
@@ -1774,14 +1775,33 @@ try {
   const size=await ya.locator('.sleeve').boundingBox()
   assert(size.width>400)
   assert.equal(artRequests.length,0)
+  appleUnavailable=true
   await ya.getByRole('switch',{name:'Крупные обложки из сети'}).click()
-  await ya.getByText('iTunes · 1200 × 1200').waitFor()
+  await ya.waitForFunction(()=>window.calls.filter(c=>c.method==='deezer_covers').length===3,null,{timeout:15000})
+  appleUnavailable=false
+  await ya.getByText('iTunes · 1200 × 1200').waitFor({timeout:15000})
   assert.equal((await ya.locator('.sleeve').boundingBox()).width,size.width)
   await btn(ya,'Закрыть обложку').click()
   assert.equal(await btn(ya,'Найти HD').count(),0)
+  const coverURL = () => ya.locator('.sleeve img').getAttribute('src')
+  const hdURL = await coverURL()
+  await ya.evaluate(()=>{
+    window.track.albumArtist='VITRA'
+    window.dispatchEvent(new Event('focus'))
+  })
+  await ya.waitForTimeout(1100)
+  assert.equal(await coverURL(),hdURL)
+  const beforeReload = artRequests.length
+  await ya.reload()
+  await ya.locator('.vol-simple input:enabled').waitFor()
+  await yandexTrack()
+  await ya.evaluate(()=>window.patch({id:'music',changes:{onlineArt:true}}))
+  await ya.waitForFunction(()=>document.querySelector('.sleeve img')?.naturalWidth===1200)
+  await ya.waitForTimeout(1100)
+  assert.equal(artRequests.length,beforeReload)
   await ya.close()
   artRequests.length=0
-  console.log('PASS Yandex desktop source, volume targeting, 150px thumbnail, opt-in and 1200px upgrade')
+  console.log('PASS Yandex volume, opt-in, three retries, stable HD on credit updates and disk cache after reload')
   const a = await surface('player',1920,1080)
   await a.locator('.record-label strong').filter({hasText:'На краю лета'}).waitFor()
   await a.evaluate(async color=>{
@@ -1824,6 +1844,7 @@ try {
   await hd.click()
   await a.getByText('Windows · 300 × 300').waitFor()
   artColor='#ffffff'
+  await setTrack(a,{source:'Test2',trackId:'uncached'})
   await hd.click()
   await a.getByText(/другая обложка/).waitFor()
   assert.equal(await a.locator('.sleeve img').evaluate(i=>i.naturalWidth),300)

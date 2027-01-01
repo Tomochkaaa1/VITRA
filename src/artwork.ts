@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { android, invoke } from './playerPlatform'
 import { artistKey, normalizeSong, type Song } from './lyrics'
 import type { Media, PlaylistTrack } from './media'
@@ -6,10 +6,10 @@ import type { Media, PlaylistTrack } from './media'
 type Origin = 'Windows' | 'Android' | 'iTunes' | 'Deezer' | 'Spotify' | 'Свой файл'
 const localOrigin = android ? 'Android' : 'Windows'
 const mismatchMessage = 'В каталоге другая обложка. Оставили версию ' + localOrigin + '.'
-type Art = { url: string; width: number; height: number; side: number; origin: Origin; sample: Uint8ClampedArray; mini: string }
+type Art = { blob: Blob; url: string; width: number; height: number; side: number; origin: Origin; sample: Uint8ClampedArray; mini: string }
 const limit = 12 * 1024 * 1024
 
-// Keep the original bytes intact. Only the small thumbnail survives a track change.
+// Keep the original bytes intact for the disk cache.
 async function decode(blob: Blob, origin: Origin): Promise<Art> {
   if (!blob.size || blob.size > limit) throw new Error('size')
   const url = URL.createObjectURL(blob)
@@ -27,7 +27,7 @@ async function decode(blob: Blob, origin: Origin): Promise<Art> {
     const side = Math.min(width,height)
     canvas.width = canvas.height = 80
     ctx.drawImage(img,(width-side)/2,(height-side)/2,side,side,0,0,80,80)
-    return { url, width, height, side, origin, sample, mini:canvas.toDataURL('image/jpeg',.84) }
+    return { url, width, height, side, origin, sample, mini:canvas.toDataURL('image/jpeg',.84), blob }
   } catch (e) {
     URL.revokeObjectURL(url)
     throw e
@@ -42,20 +42,30 @@ function sameArt(a: Art, b: Art) {
   return diff / (8 * 8 * 3) < 24
 }
 
-// Only the user's own files persist. Separate tracks with the same name by artist and album.
-async function stored(key: string, value?: Blob | null): Promise<Blob | undefined> {
+type CachedCover = { blob: Blob; origin: Origin; saved: number }
+// Keep automatic eviction isolated from files selected by the user.
+async function stored<T extends Blob | CachedCover = Blob>(key: string, value?: T | null, database = 'vitra-art'): Promise<T | undefined> {
   const db = await new Promise<IDBDatabase>((resolve,reject) => {
-    const open = indexedDB.open('vitra-art',1)
-    open.onupgradeneeded = () => open.result.createObjectStore('covers')
+    const open = indexedDB.open(database,1)
+    open.onupgradeneeded = () => {
+      const table = open.result.createObjectStore('covers')
+      if (database === 'vitra-hd') table.createIndex('saved','saved')
+    }
     open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)
   })
   try {
-    return await new Promise<Blob | undefined>((resolve,reject) => {
+    return await new Promise<T | undefined>((resolve,reject) => {
       const tx = db.transaction('covers',value === undefined ? 'readonly' : 'readwrite')
       const table = tx.objectStore('covers')
       const read = value === undefined ? table.get(key) : undefined
       if (value) table.put(value,key)
+      if (value && database === 'vitra-hd') {
+        const keys = table.index('saved').getAllKeys()
+        keys.onsuccess = () => {
+          for (const old of keys.result.slice(0,-200)) table.delete(old)
+        }
+      }
       if (value === null) table.delete(key)
       tx.oncomplete = () => resolve(read?.result)
       tx.onabort = () => reject(tx.error)
@@ -201,13 +211,14 @@ export function usePlaylistArt(source:string | undefined, tracks:(PlaylistTrack 
   return (track:PlaylistTrack) => source ? minis.get(miniKey(source,track)) : undefined
 }
 
-export function useArtwork(media: Media | null, identity: string, fake: boolean, online: boolean) {
+export function useArtwork(media: Media | null, fake: boolean, online: boolean) {
   const [revision, refresh] = useState(0)
   const [current, display] = useState<{id:string; art?:Art; message:string}>()
   const key = media && !fake && media.title ? JSON.stringify([media.artist,media.title,media.album]) : ''
-  const id = fake ? '' : identity
+  const id = !key ? '' : JSON.stringify([media?.source,key,media?.trackId])
   const eligible = online && !!key
-  // Some browser sessions update duration continuously. Sample it only when comparing tracks.
+  // Late credits and duration updates should improve retries without resetting the artwork.
+  const latestSong = useEffectEvent(() => media)
   useEffect(() => {
     if (!key) return
     const channel = new BroadcastChannel('vitra-art')
@@ -223,6 +234,7 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
     const urls = new Set<string>()
     let stopped = false, retry = 0, lookup = 0
     let win: Art | undefined, hd: Art | undefined, message = ''
+    let verified = false
     const retain = (art: Art) => {
       if (stopped) { URL.revokeObjectURL(art.url); return false }
       urls.add(art.url)
@@ -230,15 +242,18 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
     }
     function choose() {
       if (stopped) return
-      const useHD = hd && (!win || (hd.side > win.side && sameArt(win,hd)))
+      if (win && hd && !verified) verified = sameArt(win,hd)
+      const useHD = hd && (!win || (hd.side >= win.side && verified))
       display({id,art:useHD ? hd : win,message:hd && win && !useHD && hd.side > win.side
         ? mismatchMessage : message})
     }
-    async function find() {
+    async function find(attempt = 0) {
+      const song = latestSong()
+      if (!song || stopped) return
       const track = normalizeSong(song)
       const term = (track.artist + ' ' + track.title).slice(0,240)
-      const enough = () => stopped || (win?.side ?? 0) >= target ||
-        (!!hd && hd.side >= target && (!win || sameArt(win,hd)))
+      const enough = () => stopped || (win?.side ?? 0) > target ||
+        (!!hd && hd.side >= target && (!win || verified))
       if (enough()) return
       if (!norm(track.artist) || !norm(track.title)) {
         message = 'Для поиска нужны название трека и исполнитель.'
@@ -270,15 +285,23 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
               URL.revokeObjectURL(art.url)
               continue
             }
-            if (art.side <= (win?.side ?? 0) || (hd && art.side <= hd.side && (!win || sameArt(win,hd)))) {
+            if (art.side < (win?.side ?? 0) || (hd && art.side <= hd.side && (!win || verified))) {
               URL.revokeObjectURL(art.url)
               continue
             }
             if (!retain(art)) return
             hd = art
+            verified = !!win
+            if (art.side >= 600) {
+              void stored(id,{blob:art.blob,origin:art.origin,saved:Date.now()},'vitra-hd').catch(() => {})
+            }
             choose()
           }
         } catch { /* Try the next catalog on errors or timeouts. */ }
+      }
+      const delay = [2000,5000,10000][attempt]
+      if (!enough() && delay && (!hd || hd.side < 600 || (win && !verified))) {
+        lookup = window.setTimeout(() => find(attempt+1),delay)
       }
       message = hd || enough() ? '' : mismatch ? mismatchMessage
         : searched ? 'Подходящей крупной обложки не нашлось.' : 'Не удалось подключиться к каталогам.'
@@ -315,6 +338,19 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
             return
           }
         } catch { /* A missing or unreadable local file must not block playback. */ }
+      }
+      if (stopped) return
+      if (eligible) {
+        try {
+          const cached = await stored<CachedCover>(id,undefined,'vitra-hd')
+          if (stopped) return
+          if (cached) {
+            const art = await decode(cached.blob,cached.origin)
+            if (!retain(art)) return
+            hd = art
+            choose()
+          }
+        } catch { /* A missing or unreadable cache must not block network lookup. */ }
       }
       if (stopped) return
       void read(0)

@@ -223,7 +223,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     }
   }, [fake, full, inert, recent])
 
-  const artwork = useArtwork(media, identity, fake, full && onlineArt)
+  const artwork = useArtwork(media, fake, full && onlineArt)
   const nearby = media && preload ? Array.from({length:8},(_,i) => [
     media.queue?.previous.at(-1-i) ?? media.history?.[i],
     (media.queue?.next ?? media.forward)?.[i] ?? undefined,
