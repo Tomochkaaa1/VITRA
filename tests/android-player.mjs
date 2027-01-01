@@ -65,9 +65,10 @@ try {
         if(command==='media_state'){
           if(!window.enabled)return window.vitraReply(id,false,'Нет доступа')
           value=window.track && {...window.track, queue:args.queue ? window.queue ?? null : undefined}
-        }else if(command==='media_art')value=png
+        }else if(command==='media_art' || command==='queue_art')value=png
         else if(command==='media_volume')value=volume=args.target||volume
         else if(command==='media_action'){
+          if(args.action==='queue')window.track.title=args.title
           if(args.action==='toggle')window.track.playing=!window.track.playing
           if(args.action==='seek')window.track.position=args.at
         }
@@ -104,6 +105,7 @@ try {
   await page.evaluate(()=>{
     const song=title=>({title,artist:'VITRA'})
     window.queue={previous:['Полдень','Вечер'].map(song),next:['Маяк','Фонари','Море','Рассвет'].map(song)}
+    Object.assign(window.queue.next[3],{queueId:'9223372036854775806',selectable:true,hasIcon:true})
   })
   await tap('Плейлист')
   const playlist=page.getByRole('region',{name:'Плейлист'})
@@ -112,6 +114,13 @@ try {
   await tap('Все (4)')
   await playlist.getByText('Рассвет').waitFor()
   await shot('playlist')
+  const distant = playlist.getByRole('button',{name:/Рассвет/})
+  await distant.scrollIntoViewIfNeeded()
+  await distant.locator('img').waitFor()
+  await distant.tap()
+  await page.locator('.record-label strong',{hasText:'Рассвет'}).waitFor()
+  assert.equal((await changes('media_action')).at(-1).queueId,'9223372036854775806')
+  await page.evaluate(()=>{window.track.title='На краю лета'})
   await page.evaluate(()=>{window.queue.next=[];window.dispatchEvent(new Event('focus'))})
   await playlist.getByText('Очередь закончилась').waitFor()
   await page.evaluate(()=>{window.queue=null;window.dispatchEvent(new Event('focus'))})
@@ -289,6 +298,9 @@ try {
     assert(await playlist.locator('.playlist-scroll').evaluate(el=>el.clientWidth>=el.scrollWidth))
   }
   await shot('playlist-demo')
+  await playlist.getByText('Первый фонарь').tap()
+  assert.equal(await page.locator('.record-label strong').textContent(),'Первый фонарь')
+  await playlist.getByText('Вечерний поезд').tap()
   await tap('Предыдущий трек')
   assert.equal(await page.locator('.record-label strong').textContent(),'На краю лета')
   await tap('Закрыть плейлист')

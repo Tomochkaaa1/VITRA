@@ -1,6 +1,6 @@
 {
   "productName": "VITRA",
-  "version": "0.2.43",
+  "version": "0.2.44",
   "identifier": "local.vitra.widgets",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; worker-src 'self'; connect-src 'self' https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ ipc: http://ipc.localhost https://lrclib.net https://api.lyrics.ovh https://translate.googleapis.com https://itunes.apple.com https://*.mzstatic.com https://cdn-images.dzcdn.net; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; worker-src 'self'; connect-src 'self' https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ ipc: http://ipc.localhost https://lrclib.net https://api.lyrics.ovh https://translate.googleapis.com https://itunes.apple.com https://*.mzstatic.com https://cdn-images.dzcdn.net https://i.scdn.co/image/; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'"
     }
   },
   "bundle": {

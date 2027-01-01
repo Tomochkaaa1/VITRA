@@ -48,6 +48,7 @@ public final class DeviceTest extends Instrumentation {
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPause() { commands.add("pause"); }
             @Override public void onSkipToNext() { commands.add("next"); }
+            @Override public void onSkipToQueueItem(long id) { commands.add("queue:"+id); }
             @Override public void onSeekTo(long at) { commands.add("seek:"+at); }
             @Override public void onCustomAction(String action,Bundle args) { commands.add(action); }
         },new Handler(Looper.getMainLooper()));
@@ -58,7 +59,8 @@ public final class DeviceTest extends Instrumentation {
                 .putLong(MediaMetadata.METADATA_KEY_DURATION,120000)
                 .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,art).build());
         session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_SKIP_TO_NEXT)
+                .setActions(PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_SKIP_TO_NEXT
+                        | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM)
                 .addCustomAction("shuffle","Перемешать",R.drawable.play)
                 .setState(PlaybackState.STATE_PLAYING,24000,1f).build());
         session.setActive(true);
@@ -66,11 +68,21 @@ public final class DeviceTest extends Instrumentation {
 
     private void playlist(Context c) throws Exception {
         MediaDescription song = new MediaDescription.Builder().setTitle("Синий свет").setSubtitle("VITRA").build();
-        MediaDescription next = new MediaDescription.Builder().setTitle("Вечер").build();
+        MediaDescription next = new MediaDescription.Builder().setTitle("Вечер")
+                .setIconBitmap(Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888)).build();
         session.setQueue(Arrays.asList(new MediaSession.QueueItem(song,10),new MediaSession.QueueItem(next,11)));
         JSONObject queue = (JSONObject)new Sessions.Track(c,session.getController()).queue();
         check(queue.getJSONArray("previous").length()==0 &&
                 queue.getJSONArray("next").getJSONObject(0).getString("title").equals("Вечер"),"queue by title");
+        JSONObject entry = queue.getJSONArray("next").getJSONObject(0);
+        check(entry.getBoolean("selectable") && entry.getBoolean("hasIcon"),"queue controls and icon");
+        Sessions.Track track = new Sessions.Track(c,session.getController());
+        track.select(entry);
+        check("queue:11".equals(commands.poll(3,TimeUnit.SECONDS)),"direct queue selection");
+        try {
+            track.select(entry.put("title","Changed"));
+            throw new AssertionError("accepted stale item");
+        } catch (IllegalStateException expected) { check(true,"stale queue rejected"); }
         session.setQueue(Arrays.asList(new MediaSession.QueueItem(song,10),new MediaSession.QueueItem(next,11),
                 new MediaSession.QueueItem(song,12)));
         check(new Sessions.Track(c,session.getController()).queue()==JSONObject.NULL,"ambiguous queue");

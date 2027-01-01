@@ -444,6 +444,7 @@ pub async fn media_action(
     source: String,
     action: String,
     at: Option<f64>,
+    expected: Option<Value>,
 ) -> Result<()> {
     let previous = (action == "previous").then(|| source.clone());
     let history = app.state::<Mutex<crate::playlist::History>>();
@@ -452,6 +453,14 @@ pub async fn media_action(
     }
     let result = on_media(app.clone(), move |manager| {
         let s = checked_session(&manager, &source)?;
+        if let Some(track) = expected {
+            let prop = s.TryGetMediaPropertiesAsync().and_then(|op| op.join()).map_err(err)?;
+            if track["title"] != prop.Title().unwrap_or_default().to_string()
+                || track["artist"] != track_artist(&prop)
+            {
+                return Err("Трек уже сменился".into());
+            }
+        }
         let op = match action.as_str() {
             "toggle" => {
                 let info = s.GetPlaybackInfo().map_err(err)?;

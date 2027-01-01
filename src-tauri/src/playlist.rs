@@ -13,6 +13,8 @@ struct Track {
     title: String,
     artist: String,
     duration: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<String>,
 }
 
 impl Track {
@@ -58,6 +60,7 @@ impl History {
             title: title.into(),
             artist: media["artist"].as_str().unwrap_or_default().into(),
             duration: media["duration"].as_f64().unwrap_or_default(),
+            image: None,
         };
         let ordered =
             media["shuffle"] != true && media["repeat"] != 1 && media["can"]["next"] == true;

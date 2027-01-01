@@ -23,10 +23,15 @@ assert.equal(sent.pop(),'null')
 window.Spicetify = {Queue:{
   track:item('C').contextTrack, prevTracks:['0','A','B'].map(item), nextTracks:['D','E','F'].map(item),
 }}
+const id = 'a'.repeat(40)
+window.Spicetify.Queue.prevTracks[1].contextTrack.metadata.image_url = 'spotify:image:'+id
+window.Spicetify.Queue.nextTracks[0].contextTrack.metadata.image_small_url = 'https://i.scdn.co/image/'+id
+window.Spicetify.Queue.nextTracks[1].contextTrack.metadata.image_url = 'https://example.com/image/'+id
 socket.onmessage({data:'server'})
 const {current,previous,next} = JSON.parse(sent.pop())
 assert.deepEqual(current,{title:'C',artist:'VITRA',duration:175})
 assert.deepEqual([...previous,...next].map(t=>t.title),['A','B','D','E'])
+assert.deepEqual([...previous,...next].map(t=>t.image),[id,undefined,id,undefined])
 socket.onmessage({data:'another process'})
 assert(closed)
 assert.deepEqual(sent,['client'])

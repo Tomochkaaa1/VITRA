@@ -34,6 +34,10 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
       return route.fulfill({ path:path.resolve('dist', file), headers:{'Content-Security-Policy':csp} })
     }
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'}
+    if (target.origin === 'https://i.scdn.co') {
+      artRequests.push(target)
+      return route.fulfill({headers,contentType:'image/svg+xml',body:artSvg(64,artColor)})
+    }
     if (target.origin === 'https://itunes.apple.com') {
       artRequests.push(target)
       if (appleUnavailable) return route.fulfill({headers,json:{results:[]}})
@@ -141,6 +145,7 @@ async function surface(hash, width, height, live = true, priority = 'lines', idl
         if(method==='media_action'){
           if(args.action==='toggle')window.track.playing=!window.track.playing
           if(args.action==='seek')window.track.position=args.at
+          if (window.advance && ['previous','next'].includes(args.action)) window.advance(args)
         }
         window.calls.push({method,args})
       }}
@@ -351,12 +356,81 @@ async function checkPlaylist() {
   await list.waitFor({state:'detached'})
   await p.waitForFunction(()=>document.querySelector('.queue-shell').clientWidth===44)
   await btn(p,'Плейлист').click()
+  await list.waitFor()
+  await p.waitForFunction(()=>document.querySelector('.queue-shell').clientWidth>150)
   await p.locator('.music-stage').click({position:{x:6,y:110}})
   await list.waitFor({state:'detached'})
   assert.equal((await calls(p,'plugin:window|close')).length,0)
   assert.deepEqual((await calls(p,'media_action')).map(call=>call.action),['previous'])
   await p.close()
   console.log('PASS playlist history, pause, empty poll, source change, Escape')
+}
+
+async function checkTrackSelection() {
+  const p = await surface('player',900,600)
+  await btn(p,'Воспроизвести').waitFor()
+  await p.evaluate(async () => {
+    window.art = await (await fetch('/sundown.png')).arrayBuffer()
+    const songs = ['A','B','C','D','E'].map(title=>({title,artist:'VITRA',duration:96}))
+    let index = 2
+    window.advance = ({action,expected}) => {
+      if (expected && expected.title !== window.track.title) throw Error('stale selection')
+      if (action === 'previous' && window.track.position > 3) { window.track.position = 0; return }
+      index += action === 'next' ? 1 : action === 'previous' ? -1 : 0
+      window.track = {...window.sample,...songs[index],position:0,playing:true,
+        queue:{previous:songs.slice(0,index),next:songs.slice(index+1)}}
+    }
+    window.advance({})
+    window.dispatchEvent(new Event('focus'))
+  })
+  await btn(p,'Плейлист').click()
+  const list = p.getByRole('region',{name:'Плейлист'})
+  const current = async title => {
+    await list.locator('[aria-current=true]').getByText(title,{exact:true}).waitFor()
+    await p.waitForFunction(()=>document.querySelector('#playlist').ariaBusy==='false')
+  }
+  await current('C')
+  await list.locator('[aria-current] img').waitFor()
+  await list.getByText('E',{exact:true}).click()
+  await current('E')
+  await list.locator('li').first().locator('img[src^="data:image/jpeg"]').waitFor()
+  assert.deepEqual((await calls(p,'media_action')).map(a=>a.expected.title),['C','D'])
+  await p.evaluate(()=>{window.track.position=24;window.dispatchEvent(new Event('focus'))})
+  await p.waitForFunction(()=>Number(document.querySelector('.position input').value)>=24)
+  await list.getByRole('button',{name:/D/}).press('Enter')
+  await current('D')
+  assert.deepEqual((await calls(p,'media_action')).map(a=>a.action),['next','next','previous','previous'])
+  await list.getByText('D',{exact:true}).click()
+  await btn(p,'Воспроизвести').waitFor()
+  await p.evaluate(()=>{window.advance=()=>{window.track.source='another.exe'}})
+  await list.getByText('B',{exact:true}).click()
+  await p.getByRole('alert').waitFor()
+  assert.equal((await calls(p,'media_action')).length,6)
+  assert.equal(artRequests.length,0)
+  await p.close()
+  console.log('PASS playlist covers, verified skips, restart, pause and session change')
+}
+
+async function checkPlaylistArtwork() {
+  const p = await surface('player',1200,820)
+  await btn(p,'Воспроизвести').waitFor()
+  await setTrack(p,{title:'Маяк',queue:{previous:[],next:[
+    {title:'Домой',artist:'VITRA',image:'b'.repeat(40)},
+    {title:'На краю лета',artist:'VITRA',duration:108}
+  ]}})
+  await btn(p,'Плейлист').click()
+  const list = p.getByRole('region',{name:'Плейлист'})
+  await list.getByText('Домой').waitFor()
+  await p.waitForTimeout(500)
+  assert.equal(artRequests.length,0)
+  await p.evaluate(()=>window.patch({id:'music',changes:{onlineArt:true}}))
+  await list.locator('li').nth(3).locator('img').waitFor()
+  await list.locator('li').nth(4).locator('img').waitFor()
+  assert(artRequests.some(url=>url.href==='https://i.scdn.co/image/'+'b'.repeat(40)))
+  assert(artRequests.some(url=>url.pathname.endsWith('/100x100bb.jpg')))
+  await p.close()
+  artRequests.length=0
+  console.log('PASS opt-in Spotify and small catalog artwork')
 }
 
 async function checkIdle(page) {
@@ -1102,6 +1176,8 @@ async function checkMiniGlass(driver, webgl) {
 }
 try {
   await checkPlaylist()
+  await checkTrackSelection()
+  await checkPlaylistArtwork()
   await checkDuet()
   await checkDuetEditor()
   await checkUnmarkedEditor()

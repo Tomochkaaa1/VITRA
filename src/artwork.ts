@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
 import { android, invoke } from './playerPlatform'
 import { artistKey, normalizeSong, type Song } from './lyrics'
-import type { Media } from './media'
+import type { Media, PlaylistTrack } from './media'
 
-type Origin = 'Windows' | 'Android' | 'iTunes' | 'Deezer' | 'Свой файл'
+type Origin = 'Windows' | 'Android' | 'iTunes' | 'Deezer' | 'Spotify' | 'Свой файл'
 const localOrigin = android ? 'Android' : 'Windows'
 const mismatchMessage = 'В каталоге другая обложка. Оставили версию ' + localOrigin + '.'
-type Art = { url: string; width: number; height: number; side: number; origin: Origin; sample: Uint8ClampedArray }
+type Art = { url: string; width: number; height: number; side: number; origin: Origin; sample: Uint8ClampedArray; mini: string }
 const limit = 12 * 1024 * 1024
 
-// Keep the bytes intact. The small canvas is only a fingerprint for matching releases.
+// Keep the original bytes intact. Only the small thumbnail survives a track change.
 async function decode(blob: Blob, origin: Origin): Promise<Art> {
   if (!blob.size || blob.size > limit) throw new Error('size')
   const url = URL.createObjectURL(blob)
@@ -23,7 +23,11 @@ async function decode(blob: Blob, origin: Origin): Promise<Art> {
     const ctx = canvas.getContext('2d')!
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(img, 0, 0, 8, 8)
-    return { url, width, height, side: Math.min(width,height), origin, sample: ctx.getImageData(0,0,8,8).data }
+    const sample = ctx.getImageData(0,0,8,8).data
+    const side = Math.min(width,height)
+    canvas.width = canvas.height = 80
+    ctx.drawImage(img,(width-side)/2,(height-side)/2,side,side,0,0,80,80)
+    return { url, width, height, side, origin, sample, mini:canvas.toDataURL('image/jpeg',.84) }
   } catch (e) {
     URL.revokeObjectURL(url)
     throw e
@@ -93,7 +97,7 @@ function matches(song: Song, row: Song, thumbnail: boolean) {
     !!artistKey(song.artist) && artistKey(candidate.artist) === artistKey(song.artist)
 }
 
-async function apple(song: Song, term: string, country: string, signal: AbortSignal, thumbnail: boolean) {
+async function apple(song: Song, term: string, country: string, signal: AbortSignal, thumbnail: boolean, small = false) {
   const query = new URLSearchParams({term, media:'music', entity:'song', limit:'12', country})
   const result = await fetch('https://itunes.apple.com/search?' + query, {...request,signal})
   if (!result.ok) throw new Error('search')
@@ -104,22 +108,90 @@ async function apple(song: Song, term: string, country: string, signal: AbortSig
     if (!matches(song,{title:row.trackName,artist:row.artistName,album:row.collectionName,duration:row.trackTimeMillis/1000},thumbnail)) continue
     const url = new URL(row.artworkUrl100)
     if (!/^https:\/\/is\d+-ssl\.mzstatic\.com$/.test(url.origin) || !url.pathname.startsWith('/image/thumb/')) continue
-    url.pathname = url.pathname.replace(/\/100x100bb\.jpg$/, '/1200x1200bb.jpg')
+    if (!small) url.pathname = url.pathname.replace(/\/100x100bb\.jpg$/, '/1200x1200bb.jpg')
     covers.push(url.href)
   }
   return covers
 }
 
-async function deezer(song: Song, term: string, thumbnail: boolean) {
+async function deezer(song: Song, term: string, thumbnail: boolean, size = 1200) {
   const rows = await invoke<Release[]>('deezer_covers',{term})
   return rows.filter(row => /^[a-f0-9]{32}$/i.test(row.hash) && matches(song,row,thumbnail))
-    .map(row => 'https://cdn-images.dzcdn.net/images/cover/' + row.hash + '/1200x1200-000000-100-0-0.jpg')
+    .map(row => 'https://cdn-images.dzcdn.net/images/cover/' + row.hash + '/' + size + 'x' + size + '-000000-100-0-0.jpg')
 }
 
 async function download(url: string, origin: Origin, signal: AbortSignal) {
   const response = await fetch(url,{...request,signal})
   if (!response.ok || Number(response.headers.get('content-length')) > limit || !response.headers.get('content-type')?.startsWith('image/')) throw new Error('image')
   return decode(await response.blob(),origin)
+}
+
+const minis = new Map<string,string>()
+function miniKey(source:string, track:PlaylistTrack) {
+  const artist = /spotify/i.test(source) ? track.artist.split(/[,;&]/)[0].trim() : track.artist
+  return JSON.stringify([source,artist,track.title])
+}
+function remember(key:string, mini:string) {
+  minis.delete(key)
+  minis.set(key,mini)
+  if (minis.size > 110) minis.delete(minis.keys().next().value!)
+}
+
+async function catalogMini(track:PlaylistTrack, signal:AbortSignal) {
+  if (!android && track.image && /^[a-f0-9]{40}$/i.test(track.image)) {
+    try {
+      const art = await download('https://i.scdn.co/image/'+track.image,'Spotify',signal)
+      URL.revokeObjectURL(art.url)
+      return art.mini
+    } catch { /* Older or unavailable Spotify images fall back to the catalogs. */ }
+  }
+  const song = normalizeSong({...track,album:track.album ?? '',duration:track.duration ?? 0})
+  if (!norm(song.artist) || !norm(song.title)) return
+  const term = (song.artist+' '+song.title).slice(0,240)
+  const country = /[а-яё]/i.test(term) ? 'ru' : 'us'
+  for (const backup of [false,true]) {
+    if (signal.aborted) return
+    try {
+      const [url] = backup ? await deezer(song,term,false,100) : await apple(song,term,country,signal,false,true)
+      if (!url || signal.aborted) continue
+      const art = await download(url,backup ? 'Deezer' : 'iTunes',signal)
+      URL.revokeObjectURL(art.url)
+      return art.mini
+    } catch { /* Missing artwork must not block selecting a track. */ }
+  }
+}
+
+export function usePlaylistArt(source:string, track:PlaylistTrack, visible:boolean, online:boolean) {
+  const {title,artist,queueId,hasIcon,album,duration,image} = track
+  const key = miniKey(source,track)
+  const [,refresh] = useState(0)
+  useEffect(() => {
+    if (!visible || minis.has(key)) return
+    const ctl = new AbortController()
+    const accept = (mini?:string) => {
+      if (ctl.signal.aborted || !mini || minis.has(key)) return
+      remember(key,mini)
+      refresh(n=>n+1)
+    }
+    // The Windows widget may have heard these songs before the player opened.
+    const channel = !android ? new BroadcastChannel('vitra-queue-art') : null
+    if (channel) {
+      channel.onmessage = ({data}) => { if (data.key === key) accept(data.mini) }
+      channel.postMessage({key})
+    }
+    async function load() {
+      if (android && hasIcon && queueId) {
+        const jpg = await invoke<string>('queue_art',{source,queueId,title,artist}).catch(()=>'')
+        if (jpg) accept('data:image/jpeg;base64,'+jpg)
+      }
+      if (online && !minis.has(key) && !ctl.signal.aborted) {
+        accept(await catalogMini({title,artist,album,duration,image},AbortSignal.any([ctl.signal,AbortSignal.timeout(5500)])))
+      }
+    }
+    const timer = window.setTimeout(load,android && hasIcon ? 0 : 350)
+    return () => { clearTimeout(timer); ctl.abort(); channel?.close() }
+  },[visible,key,source,title,artist,album,duration,image,queueId,hasIcon,online])
+  return minis.get(key)
 }
 
 export function useArtwork(media: Media | null, identity: string, fake: boolean, online: boolean) {
@@ -266,5 +338,17 @@ export function useArtwork(media: Media | null, identity: string, fake: boolean,
     channel.close()
   }
   const active = current?.id === id ? current : undefined
+  useEffect(() => {
+    if (media && active?.art) remember(miniKey(media.source,media),active.art.mini)
+  },[id,active?.art])
+  useEffect(() => {
+    if (android || fake) return
+    const channel = new BroadcastChannel('vitra-queue-art')
+    channel.onmessage = ({data}) => {
+      const mini = minis.get(data.key)
+      if (!data.mini && mini) channel.postMessage({key:data.key,mini})
+    }
+    return () => channel.close()
+  },[fake])
   return { art:active?.art, cover:active?.art?.url || '/sundown.png', message:active?.message, save, canSave:!!key }
 }

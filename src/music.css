@@ -399,18 +399,18 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   width:var(--queue-width); height:min(calc(5 * var(--track-height) + 60px),100dvh - 40px);
   background:#1b161edb; border-radius:27px; box-shadow:0 18px 52px -10px #0e061c59;
 }
-.queue-shell button {
+.queue-shell > button {
   display:flex; align-items:center; width:100%; height:var(--key-size); border-radius:22px;
   font-weight:600; font-size:17px; letter-spacing:-.025em; transition:background .16s;
 }
-.queue-shell button:focus-visible { outline-offset:-4px }
-.queue-shell button:hover { background:#ffffff14 }
-.queue-shell button:active { background:#ffffff24 }
-.queue-shell button svg:first-child { flex:none; margin-inline:11px; width:22px; height:22px; transition:scale .16s }
-.queue-shell button:active svg:first-child { scale:.88 }
-.queue-shell button svg:last-child { margin:0 12px 0 auto; padding:5px; background:#fff2; width:28px; height:28px; border-radius:50% }
-.queue-shell button > :not(:first-child), .queue-content { opacity:0 }
-.queue-shell[data-open=true] button > :not(:first-child), .queue-shell[data-open=true] .queue-content {
+.queue-shell > button:focus-visible { outline-offset:-4px }
+.queue-shell > button:hover { background:#ffffff14 }
+.queue-shell > button:active { background:#ffffff24 }
+.queue-shell > button svg:first-child { flex:none; margin-inline:11px; width:22px; height:22px; transition:scale .16s }
+.queue-shell > button:active svg:first-child { scale:.88 }
+.queue-shell > button svg:last-child { margin:0 12px 0 auto; padding:5px; background:#fff2; width:28px; height:28px; border-radius:50% }
+.queue-shell > button > :not(:first-child), .queue-content { opacity:0 }
+.queue-shell[data-open=true] > button > :not(:first-child), .queue-shell[data-open=true] .queue-content {
   opacity:1;
 }
 .queue-content {
@@ -418,21 +418,36 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   overscroll-behavior:contain; scrollbar-width:thin; padding:2px 10px 12px;
 }
 .queue-content[inert] .equalizer i { animation:none }
-.queue-content li {
-  display:flex; align-items:center; gap:10px; height:var(--track-height); padding:0 14px 0 7px;
-  font-size:15px; font-weight:500; line-height:1.24; border-radius:16px;
+.track-choice {
+  display:flex; align-items:center; gap:10px; text-align:left; width:100%; min-width:0;
+  font:inherit; border-radius:14px; outline-offset:-3px; transition:background .16s;
 }
+.track-choice:hover:not([aria-disabled=true]) { background:#ffffff17 }
+.track-choice:active:not([aria-disabled=true]) { background:#ffffff2b }
+.track-choice:disabled { cursor:default; opacity:.68 }
+.track-choice[aria-disabled=true]:enabled { cursor:progress }
+.track-info { flex:1; min-width:0 }
+.queue-content li {
+  height:var(--track-height); font-size:15px; font-weight:500; line-height:1.24; border-radius:14px;
+}
+.queue-content .track-choice { height:100%; padding:0 12px 0 7px }
 .queue-content li[aria-current] { background:#ffffff21; font-weight:600 }
-.queue-mark { width:24px; flex:none; display:grid; place-items:center }
-.queue-mark > i:only-child:not(.equalizer) { width:6px; height:6px; border-radius:50%; background:#ffffff91 }
+.track-mini,.queue-mark { width:min(36px,var(--track-height,52px) - 8px); aspect-ratio:1; flex:none; display:grid; place-items:center }
+.track-mini {
+  position:relative; border-radius:8px; overflow:hidden; background:linear-gradient(145deg,#fff3,#ffffff0d);
+  box-shadow:inset 0 0 0 1px #ffffff12; color:#ffffffdb;
+}
+.track-mini img { width:100%; height:100%; object-fit:cover; position:absolute; inset:0 }
+.track-mini .equalizer { position:absolute; inset:0; justify-content:center; height:100%; color:white; background:#08051261; padding:8px 0 }
+[aria-current] .track-mini > svg { visibility:hidden }
+.queue-mark > i { width:7px; height:7px; border-radius:50%; border:1px solid #fff9 }
 .queue-label { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
-.queue-content li > div { flex:1; min-width:0 }
 .queue-content :is(strong,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .queue-content :is(small,time,.queue-empty) { font-size:13px; font-weight:400; color:#ffffffcf }
 .queue-content time { font-variant-numeric:tabular-nums }
 .queue-content .queue-empty { flex:1; display:flex; justify-content:space-between }
 .queue-empty::after { content:'—' }
-.queue-content li:has(.queue-empty) .queue-mark > i { background:none; border:1px solid #fff9 }
+
 @media (max-width:760px) {
   .music-stage .player-tools:has(.queue-anchor) { grid-template-columns:auto minmax(0,1fr) auto; gap:8px }
   .player-tools:has(.queue-anchor) .source-name { grid-column:2 }
@@ -461,14 +476,14 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
 .playlist h3 { font-size:1.12em; letter-spacing:-.02em; min-height:40px }
 .playlist h3 svg { width:1.15em; height:1.15em; stroke-width:2 }
 .playlist h3 button { margin-left:auto; padding:10px; font-size:.8em; border-radius:16px }
-.playlist button:hover { background:#fff2 }
+.playlist button:hover:not([aria-disabled=true]) { background:#fff2 }
 .playlist li { min-height:3.4em; font-weight:500; position:relative }
-.playlist li + li::before { content:""; position:absolute; inset:0 0 auto calc(1.3em + 10px); height:1px; background:#ffffff21 }
-.playlist li > div { flex:1; min-width:0 }
+.playlist li + li::before { content:""; position:absolute; inset:0 0 auto 50px; height:1px; background:#ffffff21 }
+.playlist .track-choice { min-height:inherit; padding:4px }
 .playlist li :is(strong,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
-.playlist li span,.playlist li small,.playlist p { color:#ffffffbd; font-weight:400; font-size:.86em }
-.playlist li span { font-variant-numeric:tabular-nums }
-.playlist li span:first-child { width:1.5em; text-align:center }
+.playlist li time,.playlist li small,.playlist p { color:#ffffffbd; font-weight:400; font-size:.86em }
+.playlist li time { font-variant-numeric:tabular-nums }
+
 .playlist p { line-height:1.45; margin:.4em 0; text-wrap:pretty }
 @media (max-aspect-ratio:11/10) {
   .split .playlist { margin-top:16px; max-height:calc(100% - var(--sleeve) - 206px) }

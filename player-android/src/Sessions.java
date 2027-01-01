@@ -144,11 +144,15 @@ final class Sessions {
                 int current = currentIndex(items);
                 if (current < 0) return JSONObject.NULL;
                 JSONArray previous = new JSONArray(), next = new JSONArray();
-                // Send only nearby text, never bitmaps, URIs or app-specific extras.
+                // Queue IDs may exceed JavaScript's safe integer range. Fetch icons on demand.
                 for (int i=Math.max(0,current-50); i<=Math.min(items.size()-1,current+50); i++) {
                     if (i == current) continue;
-                    MediaDescription d = items.get(i).getDescription();
+                    QueueItem item = items.get(i);
+                    MediaDescription d = item.getDescription();
                     (i < current ? previous : next).put(new JSONObject()
+                            .put("queueId",Long.toString(item.getQueueId()))
+                            .put("selectable",(actions & ACTION_SKIP_TO_QUEUE_ITEM) != 0)
+                            .put("hasIcon",d.getIconBitmap() != null)
                             .put("title",d.getTitle() == null ? "" : d.getTitle().toString())
                             .put("artist",d.getSubtitle() == null ? "" : d.getSubtitle().toString()));
                 }
@@ -157,6 +161,25 @@ final class Sessions {
                 // A failed optional queue read must not interrupt playback controls.
                 return JSONObject.NULL;
             }
+        }
+
+        MediaDescription queueItem(JSONObject args) throws JSONException {
+            long id = Long.parseLong(args.getString("queueId"));
+            List<QueueItem> items = controller.getQueue();
+            if (items != null) for (QueueItem item : items) {
+                if (item.getQueueId() != id) continue;
+                MediaDescription d = item.getDescription();
+                if (args.getString("title").equals(d.getTitle() == null ? "" : d.getTitle().toString())
+                        && args.getString("artist").equals(d.getSubtitle() == null ? "" : d.getSubtitle().toString()))
+                    return d;
+            }
+            throw new IllegalStateException("Queue changed");
+        }
+
+        void select(JSONObject args) throws JSONException {
+            if ((actions & ACTION_SKIP_TO_QUEUE_ITEM) == 0) throw new IllegalStateException();
+            queueItem(args);
+            controller.getTransportControls().skipToQueueItem(Long.parseLong(args.getString("queueId")));
         }
 
         long position() {
@@ -221,6 +244,8 @@ final class Sessions {
         String shuffle = t.shuffle == null ? "" : t.shuffle.getName().toString().toLowerCase(Locale.ROOT);
         String repeat = t.repeat == null ? "" : t.repeat.getName().toString().toLowerCase(Locale.ROOT);
         return new JSONObject().put("source",t.source).put("title",t.title).put("artist",t.artist).put("album",t.album)
+                .put("activeQueueId",t.state.getActiveQueueItemId() == QueueItem.UNKNOWN_ID
+                        ? null : Long.toString(t.state.getActiveQueueItemId()))
                 .put("queue",includeQueue ? t.queue() : null)
                 .put("albumArtist",t.text(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))
                 .put("trackId",t.text(MediaMetadata.METADATA_KEY_MEDIA_ID))
@@ -234,9 +259,17 @@ final class Sessions {
         Track t = new Track(context,checked(context,args));
         if (!t.title.equals(args.optString("title")) || !t.artist.equals(args.optString("artist"))
                 || !t.album.equals(args.optString("album"))) return "";
-        Bitmap source = t.cover();
-        if (source == null) return "";
-        double scale = Math.min(1,1600d/Math.max(source.getWidth(),source.getHeight()));
+        return encode(t.cover(),1600);
+    }
+
+    static String queueArt(Context context, JSONObject args) throws JSONException {
+        Track t = new Track(context,checked(context,args));
+        return encode(t.queueItem(args).getIconBitmap(),80);
+    }
+
+    private static String encode(Bitmap source, int size) {
+        if (source == null || source.isRecycled()) return "";
+        double scale = Math.min(1,(double)size/Math.max(source.getWidth(),source.getHeight()));
         Bitmap image = scale == 1 ? source : Bitmap.createScaledBitmap(source,
                 Math.max(1,(int)(source.getWidth()*scale)),Math.max(1,(int)(source.getHeight()*scale)),true);
         ByteArrayOutputStream jpg = new ByteArrayOutputStream();
@@ -246,7 +279,11 @@ final class Sessions {
 
     static void action(Context context, JSONObject args) throws Exception {
         Track track = new Track(context,checked(context,args));
-        track.run(args.getString("action"),Math.round(args.optDouble("at",0)*1000));
+        JSONObject expected = args.optJSONObject("expected");
+        if (expected != null && (!track.title.equals(expected.getString("title"))
+                || !track.artist.equals(expected.getString("artist")))) throw new IllegalStateException("Track changed");
+        if (args.getString("action").equals("queue")) track.select(args);
+        else track.run(args.getString("action"),Math.round(args.optDouble("at",0)*1000));
     }
 
     static Object volume(Context context, JSONObject args) throws Exception {

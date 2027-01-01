@@ -188,6 +188,7 @@ public final class PlayerActivity extends Activity {
             case "morph_tick": web.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); break;
             case "media_state": return Sessions.state(this,args.optBoolean("queue"));
             case "media_art": return Sessions.art(this,args);
+            case "queue_art": return Sessions.queueArt(this,args);
             case "media_action": Sessions.action(this,args); break;
             case "media_volume": return Sessions.volume(this,args);
             case "deezer_covers": return deezer(args.getString("term"));

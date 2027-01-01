@@ -19,6 +19,7 @@ import '@fontsource/rubik/800.css'
 import { preparePlayerSwitches, Slider, Toggle } from './Controls'
 import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, playerFont, report, type Config, type Update, type Widget } from './model'
 import { useMedia, usePlaybackTime, appName, openPlayer, type Action, type Playback, type PlaylistTrack } from './media'
+import { usePlaylistArt } from './artwork'
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
@@ -203,7 +204,7 @@ export function MusicOptions({p, update}: { p: Widget; update: Update }) {
       change={onlineLyrics => update('music', {onlineLyrics})}/>
     <p>В LRCLIB передаются название трека и имя исполнителя. Файлы LRC и TXT можно открыть в меню плеера.</p>
     <Toggle label="Крупные обложки из сети" on={!!p.onlineArt} change={onlineArt => update('music', {onlineArt})}/>
-    <p>Плеер ищет обложку по названию трека и исполнителю в iTunes. Если её там нет, проверяет Deezer.</p>
+    <p>Для обложек плеера и плейлиста VITRA ищет треки по названию и исполнителю в iTunes и Deezer. Миниатюры Spotify может передать сам сервис.</p>
   </section>
 }
 
@@ -238,7 +239,7 @@ function ArtworkDialog({player, close, online, update}: {
       </div>
       {art?.origin !== 'Свой файл' && <div>
         <Toggle label="Крупные обложки из сети" on={online} change={onlineArt => update('music',{onlineArt})}/>
-        <p>Для поиска обложек до 1200 × 1200 VITRA отправляет название трека и исполнителя в iTunes и при необходимости в Deezer. Выбор сохранится для следующих треков.</p>
+        <p>Для обложек до 1200 × 1200 и миниатюр плейлиста VITRA отправляет название и исполнителя в iTunes и при необходимости в Deezer.{!android && ' Миниатюры Spotify также загружаются из Spotify.'}</p>
         {player.message && <LiquidGlass as="p" surface="control" role="status" data-active>{player.message}</LiquidGlass>}
       </div>}
       <div className="art-file">
@@ -281,26 +282,65 @@ function Keyboard({player, close, menu, hide, full, toggle}: {
   return null
 }
 
-function TrackList({tracks}: {tracks: PlaylistTrack[]}) {
+function TrackMini({player, track, current}: {player:Playback; track:PlaylistTrack; current:boolean}) {
+  const box = useRef<HTMLSpanElement>(null)
+  const [visible,show] = useState(!android)
+  useEffect(() => {
+    if (!android || !box.current) return
+    const observer = new IntersectionObserver(([entry]) => show(entry.isIntersecting))
+    observer.observe(box.current)
+    return () => observer.disconnect()
+  },[])
+  const mini = usePlaylistArt(player.media!.source,track,
+    player.playlist && visible && !current && !player.fake,player.onlineArt)
+  const url = player.fake ? player.cover : current ? player.art?.url : mini
+  return <span className="track-mini" ref={box} aria-hidden="true">
+    {url ? <img src={url} alt="" draggable={false}/> : <Music2 size={17}/>}
+    {current && <i className="equalizer"><i/><i/><i/><i/><i/></i>}
+  </span>
+}
+
+function TrackRow({player,track,offset,between,empty}: {
+  player:Playback; track?:PlaylistTrack; offset:number; between?:PlaylistTrack; empty?:string
+}) {
+  const current = offset === 0
+  const allowed = player.canSelect(offset,track)
+  const action = current ? player.media!.playing ? 'Поставить на паузу' : 'Продолжить воспроизведение'
+    : offset < 0 ? 'Перейти назад' : 'Перейти вперёд'
+  return <li aria-current={current ? 'true' : undefined}>
+    <button className="track-choice" type="button" disabled={!allowed}
+      aria-disabled={player.switching || !allowed}
+      title={allowed ? action : 'Приложение не поддерживает переход к этому треку'}
+      onClick={() => void player.selectTrack(offset,track,between)}>
+      <span className="queue-label">{action} · </span>
+      {track ? <>
+        <TrackMini player={player} track={track} current={current}/>
+        <span className="track-info"><strong title={track.title}>{track.title || 'Без названия'}</strong>
+          {track.artist && <small title={track.artist}>{track.artist}</small>}</span>
+        {!!track.duration && <time>{ms(track.duration)}</time>}
+      </> : <>
+        <span className="queue-mark" aria-hidden="true"><i/></span>
+        <span className="queue-empty">{empty}</span>
+      </>}
+    </button>
+  </li>
+}
+
+function TrackList({player,tracks,direction}: {player:Playback; tracks:PlaylistTrack[]; direction:number}) {
   return <ol>
-    {tracks.map(({title,artist,duration},i) => <li key={i}>
-      <span aria-hidden="true">{i+1}</span>
-      <div>
-        <strong title={title}>{title || 'Без названия'}</strong>
-        {artist && <small title={artist}>{artist}</small>}
-      </div>
-      {!!duration && <span>{ms(duration)}</span>}
-    </li>)}
+    {tracks.map((track,i) => <TrackRow key={i} player={player} track={track}
+      offset={direction*(i+1)} between={tracks[i-1]}/>)}
   </ol>
 }
 
-function AndroidPlaylist({media, close}: {media: NonNullable<Playback['media']>; close: () => void}) {
+function AndroidPlaylist({player, close}: {player:Playback; close: () => void}) {
   const [expanded, expand] = useState(false)
-  const {queue, history = [], forward = []} = media
+  const {queue, history = [], forward = []} = player.media!
   const next = queue?.next ?? forward
   const previous = queue?.previous.slice().reverse() ?? []
-  const fromQueue = previous.length > history.length && history.every((track,i) => track.title === previous[i].title)
-  const earlier = fromQueue ? previous : history
+  const fromQueue = previous.length > 0 && (previous.length >= history.length ||
+    previous.some((track,i) => track.title !== history[i].title))
+  const earlier = fromQueue ? previous : [...previous,...history.slice(previous.length)]
   return <LiquidGlass as="div" surface="panel" className="playlist" role="region" aria-label="Плейлист" id="playlist">
     <div className="playlist-head">
       <h2>Плейлист</h2>
@@ -313,41 +353,28 @@ function AndroidPlaylist({media, close}: {media: NonNullable<Playback['media']>;
             {expanded ? 'Свернуть' : 'Все (' + next.length + ')'}
           </button>}
         </h3>
-        {next.length ? <TrackList tracks={expanded ? next : next.slice(0,3)}/> :
+        {next.length ? <TrackList player={player} direction={1} tracks={expanded ? next : next.slice(0,3)}/> :
           <p>{queue ? 'Очередь закончилась' :
             queue === undefined ? 'Загрузка очереди…' : 'Приложение не передало очередь.'}</p>}
       </section>
       <section>
         <h3><History/>{fromQueue ? 'Ранее в очереди' : 'История'}</h3>
-        {earlier.length ? <TrackList tracks={earlier}/> : <p>Здесь появятся прослушанные треки.</p>}
+        {earlier.length ? <TrackList player={player} direction={-1} tracks={earlier}/> : <p>Здесь появятся прослушанные треки.</p>}
       </section>
     </div>
   </LiquidGlass>
 }
 
-function NearbyTracks({media}: {media: NonNullable<Playback['media']>}) {
+function NearbyTracks({player}: {player:Playback}) {
+  const media = player.media!
   const {queue, history = [], forward = []} = media
   const before = queue?.previous ?? []
   const next = queue?.next ?? forward
   const tracks = [before.at(-2) ?? history[1], before.at(-1) ?? history[0], media, next[0], next[1]]
-  return <div id="playlist" aria-label="Плейлист" role="region" aria-live="polite"><ol>
-    {tracks.map((track, i) => {
-      const current = i === 2
-      const label = current ? 'Сейчас' : i < 2 ? 'Прошлый трек' : 'Следующий трек'
-      return <li key={i} aria-current={current ? 'true' : undefined}>
-        <span className="queue-mark" aria-hidden="true">
-          {current ? <i className="equalizer"><i/><i/><i/><i/><i/></i> : <i/>}
-        </span>
-        <span className="queue-label">{label}</span>
-        {track ? <>
-          <div><strong title={track.title}>{track.title}</strong>
-            {track.artist && <small title={track.artist}>{track.artist}</small>}</div>
-          {!!track.duration && <time>{ms(track.duration)}</time>}
-        </> : <span className="queue-empty" title={i < 2 ? 'Нет в истории' : queue ? 'Нет в очереди' : 'Очередь недоступна'}>
-          {['Два трека назад','Предыдущий трек','','Следующий трек','Через один трек'][i]}
-        </span>}
-      </li>
-    })}
+  const empty = ['Два трека назад','Предыдущий трек','','Следующий трек','Через один трек']
+  return <div id="playlist" aria-label="Плейлист" role="region" aria-live="polite" aria-busy={player.switching}><ol>
+    {tracks.map((track,i) => <TrackRow key={i} player={player} track={track} offset={i-2}
+      between={tracks[i < 2 ? 1 : 3]} empty={empty[i]}/>)}
   </ol></div>
 }
 
@@ -599,7 +626,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             {...listPress}>
             <ListMusic aria-hidden="true"/><span>Плейлист</span><X aria-hidden="true"/>
           </button>
-          <div className="queue-content" inert={!playlist} aria-hidden={!playlist}><NearbyTracks media={media}/></div>
+          <div className="queue-content" inert={!playlist} aria-hidden={!playlist}><NearbyTracks player={player}/></div>
         </LiquidGlass>
       </div>}
       {media && !lyricsOnly && <div className="source-name">
@@ -723,7 +750,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
               'В режиме «Фулл текст» шкала всегда открывается над панелью.'}</p>
             <strong className="lyrics-heading">Обложка</strong>
             <Toggle label="Крупные обложки из сети" on={!!config.music.onlineArt} change={onlineArt => update('music',{onlineArt})}/>
-            <p>Название трека и исполнитель передаются в iTunes. Если подходящей обложки нет, плеер проверит Deezer.</p>
+            <p>Для обложек плеера и плейлиста названия и исполнители передаются в iTunes и при необходимости в Deezer.{!android && ' Для очереди Spotify доступны миниатюры из Spotify.'}</p>
             {player.message && <p role="status">{player.message}</p>}
             {player.canSave && <button className="choose-art" aria-label="Обложка трека" aria-haspopup="dialog"
               onClick={() => { closeMenu(); editArt(player.identity) }}>
@@ -791,7 +818,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             artist={artist} album={album}/>
         </div>
       </Activity>
-      {phoneList ? <AndroidPlaylist key={media.source} media={media} close={closePlaylist}/> : visible && (lyrics.status === 'ready'
+      {phoneList ? <AndroidPlaylist key={media.source} player={player} close={closePlaylist}/> : visible && (lyrics.status === 'ready'
           ? <SongText key={player.identity} lyrics={lyrics} player={player} full={full} language={language}
               layout={duet.layout} swap={!!config.music.duetSwap} names={!!config.music.duetNames}/>
           : <TextPrompt lyrics={lyrics} enable={() => setOnline(true)} load={load} find={find}/>)}

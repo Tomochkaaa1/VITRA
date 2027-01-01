@@ -5,9 +5,13 @@ import { useArtwork } from './artwork'
 import type { Song } from './lyrics'
 
 export type Action = 'toggle' | 'previous' | 'next' | 'seek' | 'shuffle' | 'repeat'
-export type PlaylistTrack = { title: string; artist: string; duration?: number; trackId?: string }
+export type PlaylistTrack = {
+  title: string; artist: string; duration?: number; trackId?: string; album?: string
+  queueId?: string; hasIcon?: boolean; selectable?: boolean; image?: string
+}
 export type Media = Song & {
   source: string; position: number; playing: boolean; rate: number; shuffle: boolean
+  activeQueueId?: string
   repeat: number; can: Record<Action, boolean>
   queue?: { previous: PlaylistTrack[]; next: PlaylistTrack[] } | null
 }
@@ -86,6 +90,14 @@ function sameTrack(a: PlaylistTrack | undefined, b: PlaylistTrack) {
   return a?.title === b.title && a.artist === b.artist && (!a.trackId || !b.trackId || a.trackId === b.trackId)
 }
 
+function matchesEntry(entry:PlaylistTrack, now:Media) {
+  if (entry.queueId && now.activeQueueId) return entry.queueId === now.activeQueueId
+  if (entry.title && entry.title.trim() !== now.title.trim()) return false
+  const artist = entry.artist.trim().toLowerCase()
+  const actual = now.artist.trim().toLowerCase()
+  return !artist || !actual || artist === actual || actual.split(/[,;&]/).some(name=>name.trim() === artist)
+}
+
 // Keep only metadata for tracks heard in this window. A pause or a blank poll
 // between songs must not add another entry.
 function playbackHistory() {
@@ -115,8 +127,8 @@ function playbackHistory() {
     }
     if (!ordered) forward = []
     if (track.playing) {
-      const {title,artist,duration,trackId} = track
-      last = {title,artist,duration,trackId}
+      const {title,artist,duration,trackId,album} = track
+      last = {title,artist,duration,trackId,album}
     }
     return {history,forward}
   }
@@ -130,8 +142,9 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   const media = snapshot ?? null
   const [error, setError] = useState(false)
   const [clock] = useState(playbackClock)
-  const refresh = useRef<() => Promise<void>>(async () => {})
-  const busy = useRef<Action | null>(null)
+  const refresh = useRef<() => Promise<Media | null | undefined>>(async () => undefined)
+  const busy = useRef<Action | 'playlist' | null>(null)
+  const [switching, setSwitching] = useState(false)
   const [recent] = useState(playbackHistory)
   const includeQueue = useRef(false)
   useEffect(() => {
@@ -160,10 +173,11 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
         // A media app may keep an empty session open between songs.
         const track = next?.title?.trim() ? next : null
         const lists = full && track && !track.history ? recent.observe(track) : undefined
-        setMedia(track ? { ...track, ...lists, stamp:performance.now() } : null)
+        if (track || busy.current !== 'playlist') setMedia(track ? { ...track, ...lists, stamp:performance.now() } : null)
         setError(false)
         errors = 0
         if (!track && !full) delay = 2000
+        return track
       } catch {
         if (alive && ticket === serial && ++errors >= 2) {
           setMedia(null)
@@ -183,7 +197,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       clearTimeout(timer)
       window.removeEventListener('focus', read)
       document.removeEventListener('visibilitychange', read)
-      refresh.current = async () => {}
+      refresh.current = async () => undefined
     }
   }, [fake, full, inert, recent])
 
@@ -246,7 +260,78 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
         'Приложение не выполнило команду. Проверьте активный плеер Windows.')
     } finally { busy.current = null }
   }
+  function canSelect(offset: number, track?: PlaylistTrack) {
+    if (!media) return false
+    if (!offset) return media.can.toggle
+    if (!track && media.queue) return false
+    if (android && track?.selectable && track.queueId) return true
+    return (fake || Math.abs(offset) <= 2) && media.can[offset < 0 ? 'previous' : 'next']
+  }
+
+  async function selectTrack(offset: number, track?: PlaylistTrack, between?: PlaylistTrack) {
+    if (!media || busy.current || !canSelect(offset,track)) return
+    if (!offset) return act('toggle')
+    if (fake) {
+      const index = (media.queue?.previous.length ?? 0) + offset
+      if (samples[index]) setMedia(sampleTrack(index,true))
+      return
+    }
+    const read = refresh.current
+    const source = media.source
+    const direct = android && track?.selectable && track.queueId
+    const action = offset < 0 ? 'previous' : 'next'
+    busy.current = 'playlist'
+    setSwitching(true)
+    try {
+      let from: Media = media
+      // GSMTC has no queue ID. Never issue two blind skips, especially when
+      // Previous restarts the current song or the active session changes.
+      for (let steps = direct ? 1 : Math.abs(offset); steps > 0; steps--) {
+        if (read !== refresh.current) return
+        if (!direct && !from.can[action]) throw Error()
+        const send = async () => {
+          recent.action(action)
+          await invoke('media_action', {source, action:direct ? 'queue' : action,
+            expected:{title:from.title,artist:from.artist},
+            ...(direct && {queueId:direct,title:track?.title,artist:track?.artist})})
+        }
+        await send()
+        let changed: Media | undefined, retried = false
+        for (let poll = 0; poll < 14; poll++) {
+          await new Promise(resolve => setTimeout(resolve,150))
+          if (read !== refresh.current) return
+          const now = await read()
+          if (!now) continue
+          if (now.source !== source) throw Error()
+          if (direct && now.activeQueueId ? now.activeQueueId === direct : !sameTrack(from,now)) {
+            changed = now
+            break
+          }
+          if (!direct && action === 'previous' && !retried && poll >= 2 &&
+              from.position > 3 && now.position < 2 && now.can.previous) {
+            retried = true
+            await send()
+          }
+        }
+        if (!changed) throw Error()
+        if (steps > 1 && track?.title && matchesEntry(track,changed) && (!between || !matchesEntry(between,changed))) break
+        const expected = steps === 1 ? track : between
+        if (expected && !matchesEntry(expected,changed)) throw Error()
+        from = changed
+      }
+    } catch {
+      recent.action()
+      if (read === refresh.current) {
+        void read()
+        report('Не удалось перейти к выбранному треку. Проверьте очередь в музыкальном приложении.')
+      }
+    } finally {
+      busy.current = null
+      setSwitching(false)
+    }
+  }
   return { media, pending:snapshot === undefined, ...artwork, error, clock, reducedMotion, act, identity, fake,
+    canSelect, selectTrack, switching, onlineArt, playlist,
     refresh: () => refresh.current() }
 }
 export type Playback = ReturnType<typeof useMedia>
