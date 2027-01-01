@@ -25,8 +25,8 @@
       if (data !== keys[1]) return socket.close()
       const queue = window.Spicetify?.Queue
       const current = track(queue?.track)
-      const previous = queue?.prevTracks?.slice(-2).map(track) ?? []
-      const next = queue?.nextTracks?.slice(0, 2).map(track) ?? []
+      const previous = queue?.prevTracks?.slice(-8).map(track) ?? []
+      const next = queue?.nextTracks?.slice(0, 8).map(track) ?? []
       socket.send(JSON.stringify(current ? { current, previous, next } : null))
     }
   }

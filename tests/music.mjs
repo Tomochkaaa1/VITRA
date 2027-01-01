@@ -309,7 +309,7 @@ async function checkPlaylist() {
   await p.locator('.no-session').waitFor()
   await setTrack(p,{playing:true,title:'Маяк'})
   await btn(p,'Плейлист').waitFor()
-  assert.equal(await p.evaluate(()=>window.readQueue),false)
+  assert.equal(await p.evaluate(()=>window.readQueue),true)
   const sleeve = await p.locator('.sleeve').boundingBox()
   await btn(p,'Плейлист').click()
   const list = p.getByRole('region',{name:'Плейлист'})
@@ -358,7 +358,7 @@ async function checkPlaylist() {
   await btn(p,'Плейлист').click()
   await list.waitFor()
   await p.waitForFunction(()=>document.querySelector('.queue-shell').clientWidth>150)
-  await p.locator('.music-stage').click({position:{x:6,y:110}})
+  await p.locator('.music-stage').click({position:{x:6,y:490}})
   await list.waitFor({state:'detached'})
   assert.equal((await calls(p,'plugin:window|close')).length,0)
   assert.deepEqual((await calls(p,'media_action')).map(call=>call.action),['previous'])
@@ -414,23 +414,35 @@ async function checkTrackSelection() {
 async function checkPlaylistArtwork() {
   const p = await surface('player',1200,820)
   await btn(p,'Воспроизвести').waitFor()
-  await setTrack(p,{title:'Маяк',queue:{previous:[],next:[
-    {title:'Домой',artist:'VITRA',image:'b'.repeat(40)},
-    {title:'На краю лета',artist:'VITRA',duration:108}
-  ]}})
-  await btn(p,'Плейлист').click()
-  const list = p.getByRole('region',{name:'Плейлист'})
-  await list.getByText('Домой').waitFor()
+  const songs = Array.from({length:19},(_,i)=>({title:'Трек '+i,artist:'VITRA',image:i.toString(16).padStart(40,'0')}))
+  const queue = {previous:songs.slice(0,9),next:songs.slice(10)}
+  await setTrack(p,{...songs[9],queue})
   await p.waitForTimeout(500)
   assert.equal(artRequests.length,0)
   await p.evaluate(()=>window.patch({id:'music',changes:{onlineArt:true}}))
+  const images = () => artRequests.filter(url=>url.hostname==='i.scdn.co').map(url=>url.pathname.split('/').pop()).sort()
+  await p.waitForFunction(()=>performance.getEntriesByType('resource').filter(r=>r.name.startsWith('https://i.scdn.co/')).length>=16)
+  assert.deepEqual(images(),songs.slice(1,18).filter(s=>s!==songs[9]).map(s=>s.image))
+  assert.equal(await btn(p,'Плейлист').getAttribute('aria-expanded'),'false')
+  await btn(p,'Плейлист').click()
+  const list = p.getByRole('region',{name:'Плейлист'})
+  await list.locator('img').nth(3).waitFor()
+  assert.deepEqual(await list.locator('li strong').allTextContents(),songs.slice(7,12).map(s=>s.title))
+  // Windows can announce the new song before the next extension response.
+  await setTrack(p,{...songs[13],queue:null})
+  await list.locator('[aria-current]').getByText('Трек 13').waitFor()
+  assert.deepEqual(await list.locator('li strong').allTextContents(),songs.slice(11,16).map(s=>s.title))
+  await list.locator('img').nth(4).waitFor()
+  // Only the former ninth track entered the buffer, no repeated downloads.
+  await p.waitForFunction(()=>performance.getEntriesByType('resource').filter(r=>r.name.startsWith('https://i.scdn.co/')).length>=17)
+  assert.deepEqual(images(),songs.slice(1).filter(s=>s!==songs[9]).map(s=>s.image))
+  await setTrack(p,{title:'Маяк',queue:{previous:[],next:[{title:'На краю лета',artist:'VITRA',duration:108}]}})
+  await list.getByText('На краю лета').waitFor()
   await list.locator('li').nth(3).locator('img').waitFor()
-  await list.locator('li').nth(4).locator('img').waitFor()
-  assert(artRequests.some(url=>url.href==='https://i.scdn.co/image/'+'b'.repeat(40)))
   assert(artRequests.some(url=>url.pathname.endsWith('/100x100bb.jpg')))
   await p.close()
   artRequests.length=0
-  console.log('PASS opt-in Spotify and small catalog artwork')
+  console.log('PASS 8+8 preloaded covers before opening, five rows, cached Spotify transition and catalog fallback')
 }
 
 async function checkIdle(page) {

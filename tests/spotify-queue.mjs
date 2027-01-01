@@ -21,7 +21,7 @@ assert.deepEqual(sent,['client'])
 socket.onmessage({data:'server'})
 assert.equal(sent.pop(),'null')
 window.Spicetify = {Queue:{
-  track:item('C').contextTrack, prevTracks:['0','A','B'].map(item), nextTracks:['D','E','F'].map(item),
+  track:item('C').contextTrack, prevTracks:[...'0123456AB'].map(item), nextTracks:[...'DEFGHIJKL'].map(item),
 }}
 const id = 'a'.repeat(40)
 window.Spicetify.Queue.prevTracks[1].contextTrack.metadata.image_url = 'spotify:image:'+id
@@ -30,9 +30,10 @@ window.Spicetify.Queue.nextTracks[1].contextTrack.metadata.image_url = 'https://
 socket.onmessage({data:'server'})
 const {current,previous,next} = JSON.parse(sent.pop())
 assert.deepEqual(current,{title:'C',artist:'VITRA',duration:175})
-assert.deepEqual([...previous,...next].map(t=>t.title),['A','B','D','E'])
-assert.deepEqual([...previous,...next].map(t=>t.image),[id,undefined,id,undefined])
+assert.deepEqual(previous.map(t=>t.title),[...'123456AB'])
+assert.deepEqual(next.map(t=>t.title),[...'DEFGHIJK'])
+assert.deepEqual([previous[0].image,next[0].image,next[1].image],[id,id,undefined])
 socket.onmessage({data:'another process'})
 assert(closed)
 assert.deepEqual(sent,['client'])
-console.log('PASS local Spotify pairing, metadata and five track window')
+console.log('PASS local Spotify pairing, metadata and eight tracks on each side')

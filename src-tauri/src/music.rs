@@ -345,7 +345,7 @@ mod tests {
             if let Some(q) = bridge.read(&media) {
                 for side in ["previous","next"] {
                     let tracks = q[side].as_array().unwrap();
-                    assert!(tracks.len() <= 2);
+                    assert!(tracks.len() <= crate::playlist::NEIGHBORS);
                     eprintln!("{side}: {}", tracks.iter().filter(|t| t["title"].is_string()).count());
                 }
                 return;

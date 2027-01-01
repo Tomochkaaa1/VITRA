@@ -3,7 +3,7 @@ import { WidgetGlass, type WidgetBackdrop } from './WidgetGlass'
 import { createPortal } from 'react-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlignCenter, ArrowUpRight, Minimize, Ellipsis, FileUp, Maximize2, MessageSquareQuote, Minus, Plus, ChevronLeft, ChevronRight, SlidersHorizontal, RectangleEllipsis,
-  Repeat, Repeat1, Shuffle, Search, X, Music2, ListMusic, History, UsersRound, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
+  Repeat, Repeat1, Shuffle, Search, X, Music2, ListMusic, UsersRound, Trash2, RotateCcw, Image as ImageIcon } from 'lucide-react'
 import { IdlePlayer, openAccess, ServicePicker, services } from './Streaming'
 import { android, invoke } from './playerPlatform'
 import { MorphDialog, useLiquidMorph, useMorphPress } from './LiquidMorph'
@@ -19,7 +19,6 @@ import '@fontsource/rubik/800.css'
 import { preparePlayerSwitches, Slider, Toggle } from './Controls'
 import { afterSave, defaultPlayerGlass, defaultPlayerIsland, native, playerFont, report, type Config, type Update, type Widget } from './model'
 import { useMedia, usePlaybackTime, appName, openPlayer, type Action, type Playback, type PlaylistTrack } from './media'
-import { usePlaylistArt } from './artwork'
 import { SongText, TextPrompt, useLyrics } from './SongText'
 import { LyricsPicker } from './LyricsPicker'
 import { LyricsSetup } from './LyricsSetup'
@@ -283,18 +282,8 @@ function Keyboard({player, close, menu, hide, full, toggle}: {
 }
 
 function TrackMini({player, track, current}: {player:Playback; track:PlaylistTrack; current:boolean}) {
-  const box = useRef<HTMLSpanElement>(null)
-  const [visible,show] = useState(!android)
-  useEffect(() => {
-    if (!android || !box.current) return
-    const observer = new IntersectionObserver(([entry]) => show(entry.isIntersecting))
-    observer.observe(box.current)
-    return () => observer.disconnect()
-  },[])
-  const mini = usePlaylistArt(player.media!.source,track,
-    player.playlist && visible && !current && !player.fake,player.onlineArt)
-  const url = player.fake ? player.cover : current ? player.art?.url : mini
-  return <span className="track-mini" ref={box} aria-hidden="true">
+  const url = player.fake ? player.cover : (current && player.art?.url) || player.mini(track)
+  return <span className="track-mini" aria-hidden="true">
     {url ? <img src={url} alt="" draggable={false}/> : <Music2 size={17}/>}
     {current && <i className="equalizer"><i/><i/><i/><i/><i/></i>}
   </span>
@@ -326,56 +315,26 @@ function TrackRow({player,track,offset,between,empty}: {
   </li>
 }
 
-function TrackList({player,tracks,direction}: {player:Playback; tracks:PlaylistTrack[]; direction:number}) {
-  return <ol>
-    {tracks.map((track,i) => <TrackRow key={i} player={player} track={track}
-      offset={direction*(i+1)} between={tracks[i-1]}/>)}
-  </ol>
-}
-
 function AndroidPlaylist({player, close}: {player:Playback; close: () => void}) {
-  const [expanded, expand] = useState(false)
-  const {queue, history = [], forward = []} = player.media!
-  const next = queue?.next ?? forward
-  const previous = queue?.previous.slice().reverse() ?? []
-  const fromQueue = previous.length > 0 && (previous.length >= history.length ||
-    previous.some((track,i) => track.title !== history[i].title))
-  const earlier = fromQueue ? previous : [...previous,...history.slice(previous.length)]
   return <LiquidGlass as="div" surface="panel" className="playlist" role="region" aria-label="Плейлист" id="playlist">
     <div className="playlist-head">
       <h2>Плейлист</h2>
       <LiquidGlass as="button" surface="control" aria-label="Закрыть плейлист" onClick={close}><X size={19}/></LiquidGlass>
     </div>
     <div className="playlist-scroll" tabIndex={0} role="group" aria-label="Треки">
-      <section>
-        <h3><ListMusic/>{!queue && next.length ? 'Далее по истории' : 'Далее'}
-          {next.length > 3 && <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
-            {expanded ? 'Свернуть' : 'Все (' + next.length + ')'}
-          </button>}
-        </h3>
-        {next.length ? <TrackList player={player} direction={1} tracks={expanded ? next : next.slice(0,3)}/> :
-          <p>{queue ? 'Очередь закончилась' :
-            queue === undefined ? 'Загрузка очереди…' : 'Приложение не передало очередь.'}</p>}
-      </section>
-      <section>
-        <h3><History/>{fromQueue ? 'Ранее в очереди' : 'История'}</h3>
-        {earlier.length ? <TrackList player={player} direction={-1} tracks={earlier}/> : <p>Здесь появятся прослушанные треки.</p>}
-      </section>
+      <NearbyTracks player={player}/>
     </div>
   </LiquidGlass>
 }
 
 function NearbyTracks({player}: {player:Playback}) {
-  const media = player.media!
-  const {queue, history = [], forward = []} = media
-  const before = queue?.previous ?? []
-  const next = queue?.next ?? forward
-  const tracks = [before.at(-2) ?? history[1], before.at(-1) ?? history[0], media, next[0], next[1]]
+  const [[previous,next],[earlier,later]] = player.nearby
+  const tracks = [earlier, previous, player.media!, next, later]
   const empty = ['Два трека назад','Предыдущий трек','','Следующий трек','Через один трек']
-  return <div id="playlist" aria-label="Плейлист" role="region" aria-live="polite" aria-busy={player.switching}><ol>
+  return <ol aria-live="polite" aria-busy={player.switching}>
     {tracks.map((track,i) => <TrackRow key={i} player={player} track={track} offset={i-2}
-      between={tracks[i < 2 ? 1 : 3]} empty={empty[i]}/>)}
-  </ol></div>
+      between={i < 2 ? previous : next} empty={empty[i]}/>)}
+  </ol>
 }
 
 function PlaybackPanel({player, glass, island, mode, artist, album}: {
@@ -431,7 +390,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
     queueAnchor.current?.querySelector<HTMLButtonElement>('button')
   const listShown = useLiquidMorph(playlist, {
     panel:listPanel, anchor:() => android ? listKey() : queueAnchor.current,
-    items:android ? '.playlist-head,.playlist-scroll :is(h3,li,p)' : ':scope > button > :not(:first-child),.queue-content li',
+    items:android ? '.playlist-head,.playlist-scroll li' : ':scope > button > :not(:first-child),.queue-content li',
   })
   const phoneList = android && listShown
   const dialogAnchor = useRef<DOMRect | null>(null)
@@ -443,7 +402,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const setGlass = (patch: Partial<Panel>) => update('music',{playerGlass:{...glass,...patch}})
   const setIsland = (patch: Partial<typeof defaultPlayerIsland>) => update('music',{playerIsland:{...island,...patch}})
   const reducedMotion = android && !!config.music.reducedMotion
-  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style', reducedMotion, playlist)
+  const session = useMedia(true, example, false, !!config.music.onlineArt, !intro || step === 'style', reducedMotion, !intro)
   const player = waitForPlay && !session.media?.playing && !example ? {...session, media:null} : session
   useEffect(() => { if (session.media?.playing && !session.fake) wait(false) },[session.media?.playing, session.fake])
   const {media, cover, error, fake, art} = player
@@ -626,7 +585,9 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             {...listPress}>
             <ListMusic aria-hidden="true"/><span>Плейлист</span><X aria-hidden="true"/>
           </button>
-          <div className="queue-content" inert={!playlist} aria-hidden={!playlist}><NearbyTracks player={player}/></div>
+          <div className="queue-content" inert={!playlist} aria-hidden={!playlist}>
+            <div id="playlist" aria-label="Плейлист" role="region" aria-busy={player.switching}><NearbyTracks player={player}/></div>
+          </div>
         </LiquidGlass>
       </div>}
       {media && !lyricsOnly && <div className="source-name">

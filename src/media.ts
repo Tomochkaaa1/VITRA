@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { android, invoke } from './playerPlatform'
 import { native, report } from './model'
-import { useArtwork } from './artwork'
+import { useArtwork, usePlaylistArt } from './artwork'
 import type { Song } from './lyrics'
 
 export type Action = 'toggle' | 'previous' | 'next' | 'seek' | 'shuffle' | 'repeat'
@@ -13,7 +13,7 @@ export type Media = Song & {
   source: string; position: number; playing: boolean; rate: number; shuffle: boolean
   activeQueueId?: string
   repeat: number; can: Record<Action, boolean>
-  queue?: { previous: PlaylistTrack[]; next: PlaylistTrack[] } | null
+  queue?: { previous: (PlaylistTrack | null)[]; next: (PlaylistTrack | null)[] } | null
 }
 type Snapshot = Media & { stamp: number; history?: PlaylistTrack[]; forward?: PlaylistTrack[] }
 const samples = ['Первый фонарь','У причала','На краю лета','Вечерний поезд','Свет в окнах','Домой']
@@ -135,7 +135,19 @@ function playbackHistory() {
   return {observe, action: (action?: Action) => { backUntil = action === 'previous' ? performance.now()+3000 : 0 }}
 }
 
-export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true, reducedMotion = false, playlist = false) {
+// Spotify's reply can trail Windows by one poll. Shift only a fresh, unambiguous queue.
+function shiftedQueue(last:Snapshot, now:Media) {
+  if (!last.queue || last.source !== now.source || performance.now()-last.stamp > 3000 ||
+      last.shuffle !== now.shuffle || last.repeat !== now.repeat) return
+  const {title,artist,duration} = last
+  const tracks = [...last.queue.previous,{title,artist,duration},...last.queue.next]
+  const matches = (entry:PlaylistTrack | null) => !!entry && matchesEntry(entry,now)
+  const i = tracks.findIndex(matches)
+  if (i < 0 || tracks.slice(i+1).some(matches)) return
+  return {previous:tracks.slice(Math.max(0,i-8),i),next:tracks.slice(i+1,i+9)}
+}
+
+export function useMedia(full: boolean, example = false, inert = false, onlineArt = false, runClock = true, reducedMotion = false, preload = false) {
   const fake = example || (!native && !android)
   // An outstanding first read should not flash the idle screen over a loaded track.
   const [snapshot, setMedia] = useState<Snapshot | null>()
@@ -148,9 +160,9 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   const [recent] = useState(playbackHistory)
   const includeQueue = useRef(false)
   useEffect(() => {
-    includeQueue.current = playlist
+    includeQueue.current = preload
     if (includeQueue.current) void refresh.current()
-  }, [playlist])
+  }, [preload])
   const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album, media.trackId, media.isrc, media.artists, media.albumArtist]) : ''
   useEffect(() => {
     let alive = true, timer = 0, serial = 0
@@ -161,6 +173,8 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       return
     }
     let errors = 0
+    let spotify: Snapshot | undefined
+    let requested: Media | undefined
     async function read() {
       if (!alive) return
       clearTimeout(timer)
@@ -172,6 +186,14 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
         if (!alive || ticket !== serial || busy.current === 'seek') return
         // A media app may keep an empty session open between songs.
         const track = next?.title?.trim() ? next : null
+        if (includeQueue.current && !android && track && /spotify/i.test(track.source)) {
+          if (track.queue) spotify = {...track,stamp:performance.now()}
+          else {
+            if (!sameTrack(requested,track)) delay = 100
+            if (spotify) track.queue = shiftedQueue(spotify,track) ?? null
+          }
+          requested = track
+        } else if (track) spotify = requested = undefined
         const lists = full && track && !track.history ? recent.observe(track) : undefined
         if (track || busy.current !== 'playlist') setMedia(track ? { ...track, ...lists, stamp:performance.now() } : null)
         setError(false)
@@ -202,6 +224,11 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
   }, [fake, full, inert, recent])
 
   const artwork = useArtwork(media, identity, fake, full && onlineArt)
+  const nearby = media && preload ? Array.from({length:8},(_,i) => [
+    media.queue?.previous.at(-1-i) ?? media.history?.[i],
+    (media.queue?.next ?? media.forward)?.[i] ?? undefined,
+  ]) : []
+  const mini = usePlaylistArt(preload && !fake ? media?.source : undefined,nearby.flat(),onlineArt)
 
   useEffect(() => {
     if (!media) { clock.set(0); return }
@@ -331,7 +358,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     }
   }
   return { media, pending:snapshot === undefined, ...artwork, error, clock, reducedMotion, act, identity, fake,
-    canSelect, selectTrack, switching, onlineArt, playlist,
+    canSelect, selectTrack, switching, mini, nearby,
     refresh: () => refresh.current() }
 }
 export type Playback = ReturnType<typeof useMedia>

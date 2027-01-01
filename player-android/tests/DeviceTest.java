@@ -90,6 +90,13 @@ public final class DeviceTest extends Instrumentation {
         session.setPlaybackState(new PlaybackState.Builder(state).setActiveQueueItemId(12).build());
         queue = (JSONObject)new Sessions.Track(c,session.getController()).queue();
         check(queue.getJSONArray("previous").length()==2 && queue.getJSONArray("next").length()==0,"queue by active ID");
+        java.util.List<MediaSession.QueueItem> many = new java.util.ArrayList<>();
+        for (int i=0; i<24; i++) many.add(new MediaSession.QueueItem(i==12 ? song : next,i));
+        session.setQueue(many);
+        queue = (JSONObject)new Sessions.Track(c,session.getController()).queue();
+        check(queue.getJSONArray("previous").length()==8 && queue.getJSONArray("next").length()==8 &&
+                queue.getJSONArray("previous").getJSONObject(0).getString("queueId").equals("4") &&
+                queue.getJSONArray("next").getJSONObject(7).getString("queueId").equals("20"),"eight per side");
     }
 
     private void widget(Context c, Sessions.Track t) throws Exception {

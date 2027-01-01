@@ -161,37 +161,44 @@ async function catalogMini(track:PlaylistTrack, signal:AbortSignal) {
   }
 }
 
-export function usePlaylistArt(source:string, track:PlaylistTrack, visible:boolean, online:boolean) {
-  const {title,artist,queueId,hasIcon,album,duration,image} = track
-  const key = miniKey(source,track)
+export function usePlaylistArt(source:string | undefined, tracks:(PlaylistTrack | undefined)[], online:boolean) {
   const [,refresh] = useState(0)
+  // Polls create new objects even when the queue hasn't moved.
+  const identity = source && JSON.stringify(tracks)
   useEffect(() => {
-    if (!visible || minis.has(key)) return
+    if (!source) return
+    const pending = new Map<string,PlaylistTrack>()
+    for (const track of tracks) {
+      if (!track) continue
+      const key = miniKey(source,track)
+      if (!minis.has(key)) pending.set(key,track)
+    }
+    if (!pending.size) return
     const ctl = new AbortController()
-    const accept = (mini?:string) => {
-      if (ctl.signal.aborted || !mini || minis.has(key)) return
+    const accept = (key:string, mini?:string) => {
+      if (ctl.signal.aborted || !mini || !pending.delete(key) || minis.has(key)) return
       remember(key,mini)
       refresh(n=>n+1)
     }
     // The Windows widget may have heard these songs before the player opened.
     const channel = !android ? new BroadcastChannel('vitra-queue-art') : null
     if (channel) {
-      channel.onmessage = ({data}) => { if (data.key === key) accept(data.mini) }
-      channel.postMessage({key})
+      channel.onmessage = ({data}) => accept(data.key,data.mini)
     }
-    async function load() {
+    pending.forEach(async (track,key) => {
+      channel?.postMessage({key})
+      const {hasIcon,queueId,title,artist} = track
       if (android && hasIcon && queueId) {
         const jpg = await invoke<string>('queue_art',{source,queueId,title,artist}).catch(()=>'')
-        if (jpg) accept('data:image/jpeg;base64,'+jpg)
+        if (jpg) accept(key,'data:image/jpeg;base64,'+jpg)
       }
       if (online && !minis.has(key) && !ctl.signal.aborted) {
-        accept(await catalogMini({title,artist,album,duration,image},AbortSignal.any([ctl.signal,AbortSignal.timeout(5500)])))
+        accept(key,await catalogMini(track,AbortSignal.any([ctl.signal,AbortSignal.timeout(5500)])))
       }
-    }
-    const timer = window.setTimeout(load,android && hasIcon ? 0 : 350)
-    return () => { clearTimeout(timer); ctl.abort(); channel?.close() }
-  },[visible,key,source,title,artist,album,duration,image,queueId,hasIcon,online])
-  return minis.get(key)
+    })
+    return () => { ctl.abort(); channel?.close() }
+  },[source,identity,online])
+  return (track:PlaylistTrack) => source ? minis.get(miniKey(source,track)) : undefined
 }
 
 export function useArtwork(media: Media | null, identity: string, fake: boolean, online: boolean) {

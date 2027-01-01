@@ -8,6 +8,8 @@ use std::{
 };
 use tungstenite::{protocol::WebSocketConfig, Message};
 
+pub const NEIGHBORS: usize = 8;
+
 #[derive(Deserialize, Serialize)]
 struct Track {
     title: String,
@@ -98,8 +100,8 @@ impl History {
         if media["playing"] == true {
             self.current = Some(track);
         }
-        media["history"] = json!(self.past.iter().rev().take(2).collect::<Vec<_>>());
-        media["forward"] = json!(self.ahead.iter().rev().take(2).collect::<Vec<_>>());
+        media["history"] = json!(self.past.iter().rev().take(NEIGHBORS).collect::<Vec<_>>());
+        media["forward"] = json!(self.ahead.iter().rev().take(NEIGHBORS).collect::<Vec<_>>());
     }
 }
 
@@ -181,7 +183,7 @@ impl Spotify {
                 };
                 let queue: Option<Queue> = serde_json::from_str(&body).ok()?;
                 self.0.lock().ok()?.reply = queue
-                    .filter(|q| q.previous.len() <= 2 && q.next.len() <= 2)
+                    .filter(|q| q.previous.len() <= NEIGHBORS && q.next.len() <= NEIGHBORS)
                     .map(|q| (Instant::now(), q));
             } else {
                 ws.send(Message::Ping(Default::default())).ok()?;
@@ -253,6 +255,25 @@ mod tests {
         current["source"] = json!("firefox.exe");
         history.observe(&mut current, Instant::now());
         assert_eq!(current["history"], json!([]));
+    }
+
+    #[test]
+    fn eight_nearest_tracks_in_each_direction() {
+        let mut history = History::default();
+        let mut current = Value::Null;
+        for n in 0..=10 {
+            current = song(&n.to_string());
+            history.observe(&mut current, Instant::now());
+        }
+        assert_eq!(current["history"].as_array().unwrap().len(), 8);
+        assert_eq!(current["history"][7]["title"], "2");
+        for n in (0..10).rev() {
+            history.previous("Spotify.exe", true);
+            current = song(&n.to_string());
+            history.observe(&mut current, Instant::now());
+        }
+        assert_eq!(current["forward"].as_array().unwrap().len(), 8);
+        assert_eq!(current["forward"][7]["title"], "8");
     }
 
     #[test]

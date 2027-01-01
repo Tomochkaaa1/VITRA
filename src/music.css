@@ -431,7 +431,7 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   height:var(--track-height); font-size:15px; font-weight:500; line-height:1.24; border-radius:14px;
 }
 .queue-content .track-choice { height:100%; padding:0 12px 0 7px }
-.queue-content li[aria-current] { background:#ffffff21; font-weight:600 }
+:is(.queue-content,.playlist) li[aria-current] { background:#ffffff21; font-weight:600 }
 .track-mini,.queue-mark { width:min(36px,var(--track-height,52px) - 8px); aspect-ratio:1; flex:none; display:grid; place-items:center }
 .track-mini {
   position:relative; border-radius:8px; overflow:hidden; background:linear-gradient(145deg,#fff3,#ffffff0d);
@@ -445,7 +445,7 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
 .queue-content :is(strong,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .queue-content :is(small,time,.queue-empty) { font-size:13px; font-weight:400; color:#ffffffcf }
 .queue-content time { font-variant-numeric:tabular-nums }
-.queue-content .queue-empty { flex:1; display:flex; justify-content:space-between }
+:is(.queue-content,.playlist) .queue-empty { flex:1; display:flex; justify-content:space-between }
 .queue-empty::after { content:'—' }
 
 @media (max-width:760px) {
@@ -458,7 +458,7 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
 }
 @media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
   .queue-shell,.queue-shell[data-open=true] { background:#201923; backdrop-filter:none; border:1px solid }
-  .queue-content li[aria-current] { outline:1px solid }
+  :is(.queue-content,.playlist) li[aria-current] { outline:1px solid }
 }
 .playlist {
   position:relative; display:flex; flex-direction:column; min-width:0; width:min(var(--words),660px);
@@ -466,25 +466,20 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   background:#160f1d6b; box-shadow:0 20px 60px -22px #15092266;
   font-family:var(--player-font); font-size:clamp(16px,1.3vw,22px); line-height:1.28;
 }
-.playlist-head,.playlist h3,.playlist li { display:flex; align-items:center; gap:10px }
+.playlist-head,.playlist li { display:flex; align-items:center; gap:10px }
 .playlist-head { justify-content:space-between; margin-bottom:12px }
 .playlist-head h2 { font-size:1.65em; font-weight:700; letter-spacing:-.04em }
 .playlist-head button { display:grid; place-items:center; width:40px; height:40px; border-radius:50%; background:#fff1 }
 .playlist-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#ffffff47 transparent }
 .playlist-scroll:focus-visible { outline:2px solid white; outline-offset:3px; border-radius:12px }
-.playlist section + section { margin-top:1.2em }
-.playlist h3 { font-size:1.12em; letter-spacing:-.02em; min-height:40px }
-.playlist h3 svg { width:1.15em; height:1.15em; stroke-width:2 }
-.playlist h3 button { margin-left:auto; padding:10px; font-size:.8em; border-radius:16px }
 .playlist button:hover:not([aria-disabled=true]) { background:#fff2 }
-.playlist li { min-height:3.4em; font-weight:500; position:relative }
+.playlist li { border-radius:14px; min-height:3.4em; font-weight:500; position:relative }
 .playlist li + li::before { content:""; position:absolute; inset:0 0 auto 50px; height:1px; background:#ffffff21 }
 .playlist .track-choice { min-height:inherit; padding:4px }
 .playlist li :is(strong,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
-.playlist li time,.playlist li small,.playlist p { color:#ffffffbd; font-weight:400; font-size:.86em }
+.playlist li time,.playlist li small,.playlist .queue-empty { color:#ffffffbd; font-weight:400; font-size:.86em }
 .playlist li time { font-variant-numeric:tabular-nums }
 
-.playlist p { line-height:1.45; margin:.4em 0; text-wrap:pretty }
 @media (max-aspect-ratio:11/10) {
   .split .playlist { margin-top:16px; max-height:calc(100% - var(--sleeve) - 206px) }
   .split:has(.vol-simple) .playlist { max-height:calc(100% - var(--sleeve) - 246px) }
@@ -493,8 +488,6 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   .playlist { padding-block:12px; font-size:15px }
   .playlist-head { margin-bottom:2px }
   .playlist-head h2 { font-size:1.5em }
-  .playlist h3 { min-height:32px }
-  .playlist section + section { margin-top:10px }
   .playlist li { min-height:46px }
 }
 @media (max-width:350px) {

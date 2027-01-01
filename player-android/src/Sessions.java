@@ -145,7 +145,7 @@ final class Sessions {
                 if (current < 0) return JSONObject.NULL;
                 JSONArray previous = new JSONArray(), next = new JSONArray();
                 // Queue IDs may exceed JavaScript's safe integer range. Fetch icons on demand.
-                for (int i=Math.max(0,current-50); i<=Math.min(items.size()-1,current+50); i++) {
+                for (int i=Math.max(0,current-8); i<=Math.min(items.size()-1,current+8); i++) {
                     if (i == current) continue;
                     QueueItem item = items.get(i);
                     MediaDescription d = item.getDescription();
