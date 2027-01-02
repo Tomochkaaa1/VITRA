@@ -4,7 +4,7 @@
 .music-options .row > div { flex: 1 1 220px }
 .music-options h2 { font-size: 17px; font-weight: 600; letter-spacing: normal }
 .music-options p { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--soft); text-wrap: pretty }
-.music-options .toggle { margin-top: var(--space); font-weight: 600 }
+.music-options .toggle { margin-top: var(--space); font-weight: 500 }
 @media (min-width: 700px) and (max-height: 610px) {
   .music-options { --space: 8px }
   .music-options .row { gap: 6px }

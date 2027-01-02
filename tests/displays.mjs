@@ -99,7 +99,7 @@ try {
   await page.getByRole('button', { name: 'В центр экрана' }).click()
   await page.waitForFunction(() => window.cfg.clock.monitor === 'top' && window.cfg.clock.x === 558)
   assert.equal((await clock()).y, 375)
-  await page.getByText('Только вверх и вниз', { exact: true }).click()
+  await page.getByText('Закрепить по центру', { exact: true }).click()
   await picker.selectOption('left')
   await page.waitForFunction(() => window.cfg.clock.centerX && window.cfg.clock.monitor === 'left')
   assert.equal((await clock()).x, 643)

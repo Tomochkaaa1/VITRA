@@ -204,6 +204,7 @@ export function WidgetView({
   id,
   p,
   preview = false,
+  noteDraft,
   background,
   backdrop,
   desktop = false,
@@ -212,6 +213,7 @@ export function WidgetView({
   id: Id
   p: Widget
   preview?: boolean
+  noteDraft?: string
   background?: ReactNode
   backdrop?: WidgetBackdrop
   desktop?: boolean
@@ -261,6 +263,10 @@ export function WidgetView({
       ) : id === 'notes' ? (
         desktop ? (
           <DesktopNote key={p.file} file={p.file} locked={locked} />
+        ) : noteDraft !== undefined ? (
+          <article className="md">
+            <NoteText text={noteDraft || '# ' + p.file.slice(0, -3)} />
+          </article>
         ) : (
           <Note file={p.file} />
         )

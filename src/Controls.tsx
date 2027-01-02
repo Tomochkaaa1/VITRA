@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, FolderOpen, Plus, RotateCcw } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { Switch } from './components/liquid-glass/controls/Switch'
@@ -245,38 +245,36 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
           </label>
         )}
       </div>
-      <div className="group">
-        {prism ? (
+      <div className="group glass-settings">
+        {!prism && <Toggle label="Стеклянная подложка" on={p.panel} change={(panel) => edit({ panel })} />}
+        {(prism || p.panel) && (
           <>
             <Slider
               label="Прозрачность"
-              max={95}
-              value={p.prismTransparency}
-              change={(prismTransparency) => edit({ prismTransparency })}
+              max={prism ? 95 : 100}
+              value={prism ? p.prismTransparency : p.transparency}
+              change={(v) => edit(prism ? { prismTransparency: v } : { transparency: v })}
             />
-            <Slider
-              label="Размытие"
-              max={24}
-              unit=" px"
-              value={p.prismBlur}
-              change={(prismBlur) => edit({ prismBlur })}
-            />
-            <Slider label="Блики" value={p.prismRim} change={(prismRim) => edit({ prismRim })} />
-          </>
-        ) : (
-          <>
-            <Toggle label="Стеклянная подложка" on={p.panel} change={(panel) => edit({ panel })} />
-            {p.panel && (
-              <>
-                <Slider
-                  label="Прозрачность"
-                  value={p.transparency}
-                  change={(transparency) => edit({ transparency })}
-                />
-                <Slider label="Размытие" value={p.blur} max={40} unit=" px" change={(blur) => edit({ blur })} />
+            <details
+              className="glass-options"
+              onToggle={({ currentTarget }) => {
+                if (currentTarget.open) currentTarget.scrollIntoView({ block: 'nearest' })
+              }}
+            >
+              <summary>Настройки стекла <ChevronDown size={16} /></summary>
+              <Slider
+                label="Размытие"
+                max={prism ? 24 : 40}
+                unit=" px"
+                value={prism ? p.prismBlur : p.blur}
+                change={(v) => edit(prism ? { prismBlur: v } : { blur: v })}
+              />
+              {prism ? (
+                <Slider label="Блики" value={p.prismRim} change={(prismRim) => edit({ prismRim })} />
+              ) : (
                 <Slider label="Интенсивность стекла" value={p.glass} change={(glass) => edit({ glass })} />
-              </>
-            )}
+              )}
+            </details>
           </>
         )}
       </div>
@@ -284,7 +282,11 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
   )
 }
 
-export function Editor({ file, edit }: { file: string; edit: Edit }) {
+export function Editor({ file, edit, preview }: {
+  file: string
+  edit: Edit
+  preview: (draft?: string) => ReactNode
+}) {
   const [files, list] = useState<string[]>([])
   const [base, setBase] = useState('')
   const [draft, setDraft] = useState('')
@@ -383,7 +385,7 @@ export function Editor({ file, edit }: { file: string; edit: Edit }) {
       wait(false)
     }
   }
-  return (
+  const editor = (
     <div className="editor">
       <div className="row">
         {adding ? (
@@ -451,5 +453,11 @@ export function Editor({ file, edit }: { file: string; edit: Edit }) {
         </div>
       )}
     </div>
+  )
+  return (
+    <>
+      {preview(adding || draft !== base ? draft : undefined)}
+      {editor}
+    </>
   )
 }
