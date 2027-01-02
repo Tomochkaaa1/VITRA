@@ -3,7 +3,10 @@ import {corrected, distinct, readCorrections, type Corrections} from './vocalLay
 import {artistNames, creditsForSong, type DuetInput, type Layout} from './duet'
 import {vocalReferences, type RecordingInfo, type Sheet} from './lyrics'
 import type {Playback} from './media'
-import {report, type Widget} from './model'
+import {native, report, type Widget} from './model'
+import {android} from './playerPlatform'
+import {musicBrainzVocalCredits} from './musicBrainzCredits'
+import {nameKey} from './vocalMetadata'
 
 // TTML is a transcript for comparison only. Ignore its timing, translations
 // and styling. Never insert nodes from the file into the application DOM.
@@ -46,19 +49,19 @@ const day = 86400000
 function read(key:string) {
   try { return localStorage.getItem(key) || '' } catch { return '' }
 }
-async function cacheKey(value:string,prefix='duet:6:') {
+async function cacheKey(value:string,prefix='duet:7:') {
   if (!crypto.subtle) return ''
   const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))
   return prefix+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
 }
-function save(key:string, result:Layout | null, ttl:number) {
+function save(key:string, result:Layout | null, participants:string[], confirmed:string[], ttl:number) {
   if (!key) return
   try {
-    const value = JSON.stringify({result,until:Date.now()+ttl})
+    const value = JSON.stringify({result,participants,confirmed,until:Date.now()+ttl})
     if (value.length > 180000) return
     const recent: string[] = JSON.parse(read('duet-recent') || '[]')
     const keys = [key,...recent.filter(k=>k!==key)]
-    for (const old of keys.slice(30)) if (/^duet:[1-6]:[0-9a-f]{64}$/.test(old)) localStorage.removeItem(old)
+    for (const old of keys.slice(30)) if (/^duet:[1-7]:[0-9a-f]{64}$/.test(old)) localStorage.removeItem(old)
     localStorage.setItem(key,value)
     localStorage.setItem('duet-recent',JSON.stringify(keys.slice(0,30)))
   } catch { /* Playback is independent of the cache quota. */ }
@@ -66,18 +69,21 @@ function save(key:string, result:Layout | null, ttl:number) {
 
 type Lyrics = {key:string; sheet:Sheet; text?:string; recording?:RecordingInfo}
 export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible:boolean) {
-  const {identity,media,fake} = player
+  const {media,fake,catalog,catalogIdentity} = player
+  const identity=catalogIdentity || player.identity
   const {sheet,key,text,recording} = lyrics
   const fileKey = 'vocal-file:'+key
   const [revision,refresh] = useState(0)
-  const [state,set] = useState<{sheet:Sheet; identity:string; duration:number; layout:Layout | null; custom:boolean}>()
+  const [state,set] = useState<{sheet:Sheet; identity:string; duration:number; layout:Layout | null; custom:boolean; participants:string[]; confirmed:string[]}>()
   const enabled = visible && !!text && !fake && settings.duetMode!=='off'
   const online = !!settings.onlineLyrics && !!recording?.id
+  const metadataOnline = !!settings.onlineLyrics && native && !android
   const community = !!settings.duetCommunity && online
-  const duration = Math.round(media?.duration || 0)
-  const song=useMemo(()=>media && ({
-    artist:media.artist,title:media.title,album:media.album,duration,source:media.source,
-    trackId:media.trackId,isrc:media.isrc,albumArtist:media.albumArtist,artists:media.artists
+  const sourceSong=catalog || media
+  const duration = Math.round(sourceSong?.duration || 0)
+  const song=useMemo(()=>sourceSong && ({
+    artist:sourceSong.artist,title:sourceSong.title,album:sourceSong.album,duration,source:sourceSong.source,
+    trackId:sourceSong.trackId,isrc:sourceSong.isrc,albumArtist:sourceSong.albumArtist,artists:sourceSong.artists
   }),[identity,duration])
   const [manual,setManual]=useState<{id:string;sheet:Sheet; song:typeof song; edits:Corrections}>()
   const current = useRef(identity)
@@ -88,7 +94,7 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
     if (!enabled || !song) return
     let cancelled=false
     const version=sheet.lines.map(l=>[l.at,(l.parts || [l]).map(p=>p.text)])
-    const data=[key,song.trackId && [song.source,song.trackId],song.isrc,duration,recording?.id,version]
+    const data=[key,media?.trackId && [media.source,media.trackId],media?.isrc,Math.round(media?.duration || 0),recording?.id,version]
     void cacheKey(JSON.stringify(data),'duet-edits:1:').then(id=>{
       if (!cancelled && id) setManual({id,sheet,song,edits:readCorrections(read(id),sheet)})
     }).catch(()=>{ if (!cancelled) report('Не удалось открыть сохранённые партии.') })
@@ -100,16 +106,17 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
     const input:DuetInput = {sheet,recording,reference,song}
     const controller = new AbortController()
     let active = true, worker: Worker | undefined
-    let previous:Layout|null=null
+    let previous:Layout|null=null, participants:string[]=[], confirmed:string[]=[]
+    const validNames=(value:unknown):string[]=>Array.isArray(value) ? distinct(value.filter((n):n is string=>typeof n==='string' && n.length<=72)).slice(0,32) : []
     function finish(layout:Layout | null) {
       worker?.terminate()
-      if (active) set({identity,duration,sheet,layout,custom:!!reference})
+      if (active) set({identity,duration,sheet,layout,custom:!!reference,participants,confirmed})
     }
     async function run() {
       // Include only this song's built-in credits. Corrections invalidate older
       // assignments without expiring unrelated lookups or a user's own file.
       const credits = reference ? [] : creditsForSong(input.song)
-      const cache = await cacheKey(JSON.stringify([input.song,recording,text,reference,online,community,...credits])).catch(()=>'')
+      const cache = await cacheKey(JSON.stringify([input.song,recording,text,reference,online,community,metadataOnline,...credits])).catch(()=>'')
       if (!active) return
       try {
         const saved = JSON.parse(read(cache) || 'null')
@@ -117,10 +124,11 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
         const valid=value && Array.isArray(value.order) && value.attribution?.length===sheet.lines.length &&
           value.rows?.length===sheet.lines.length && sheet.lines.every((line,i)=>value.rows[i]?.length===(line.parts?.length || 1))
         if (valid) previous=value
+        participants=validNames(saved?.participants); confirmed=validNames(saved?.confirmed)
         if ((valid || value===null) && saved.until>Date.now()) { finish(previous); return }
-        if (previous && active) set({identity,duration,sheet,layout:previous,custom:!!reference})
+        if (previous && active) set({identity,duration,sheet,layout:previous,custom:!!reference,participants,confirmed})
       } catch { /* Recompute if the cache cannot be read. */ }
-      if (!reference && !recording && !sheet.timed && !sheet.lines.some(l=>l.section || l.parts?.some(p=>p.section))) {
+      if (!metadataOnline && !reference && !recording && !sheet.timed && !sheet.lines.some(l=>l.section || l.parts?.some(p=>p.section))) {
         finish(null)
         return
       }
@@ -128,10 +136,18 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
       worker.onerror = ()=>finish(previous)
       worker.onmessage = async ({data})=>{
         if (!active) return
+        if (data.creditsLookup && metadataOnline && !reference) {
+          try {
+            const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])
+            const contributors=await musicBrainzVocalCredits(input.song,signal)
+            if (active) worker?.postMessage({contributors})
+          } catch { if (active) worker?.postMessage({contributors:[],failed:true}) }
+          return
+        }
         if (data.lookup && online && recording && !reference) {
           try {
             const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(5500)])
-            const references = await vocalReferences(input.song,recording,data.lookup,signal)
+            const references = await vocalReferences(input.song,recording,data.lookup,signal,data.verifiedCredits)
             if (active) worker?.postMessage({references})
           } catch { if (active) worker?.postMessage({references:[],failed:true}) }
           return
@@ -141,19 +157,26 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
           catch { worker?.postMessage({ttml:''}) }
           return
         }
-        const result = data.failed && previous ? previous : data.result || null
-        save(cache,result,data.failed ? 600000 : 7*day)
+        // A transient failure may reuse the same recording's expired cache only
+        // when no new line evidence exists. A fresh conflict is also evidence;
+        // stale assignments must not revive it.
+        const fallback=data.failed && !data.freshEvidence && !!previous
+        const result=data.result || (fallback ? previous : null)
+        const found=validNames(data.participants), verified=validNames(data.confirmed)
+        participants=fallback ? distinct([...participants,...found]) : found
+        confirmed=fallback ? distinct([...confirmed,...verified]) : verified
+        save(cache,result,participants,confirmed,data.failed ? 600000 : 7*day)
         finish(result)
       }
-      worker.postMessage({input,community,online})
+      worker.postMessage({input,community,online,metadataOnline})
     }
     void run().catch(()=>finish(previous))
     return ()=>{ active = false; controller.abort(); worker?.terminate() }
-  },[enabled,identity,song,duration,sheet,recording,text,online,community,fileKey,revision])
+  },[enabled,identity,song,duration,sheet,recording,text,online,community,metadataOnline,fileKey,revision])
   const loaded = enabled && state?.identity===identity && state.duration===duration && state.sheet===sheet ? state : undefined
   const edit=enabled && manual?.sheet===sheet && manual.song===song ? manual : undefined
   const artists=useMemo(()=>song ? distinct([...artistNames(song,recording).values(),
-    ...loaded?.layout?.order || [],...Object.values(edit?.edits || {}).flat()]) : [],[song,recording,loaded,edit])
+    ...loaded?.participants || [],...loaded?.layout?.order || [],...Object.values(edit?.edits || {}).flat()]) : [],[song,recording,loaded,edit])
   const layout=useMemo(()=>edit ? corrected(sheet,loaded?.layout || null,artists,edit.edits) : loaded?.layout,
     [sheet,loaded,artists,edit])
   const apply=useCallback((edits:Corrections)=>{
@@ -165,7 +188,8 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
       return true
     } catch { report('Не удалось сохранить правки партий. Проверьте свободное место.'); return false }
   },[edit,identity])
-  return {layout, custom:loaded?.custom, pending:enabled && !loaded, artists, edit, apply,
+  const additional=song ? (loaded?.confirmed || []).filter(name=>!artistNames(song).has(nameKey(name))) : []
+  return {layout, custom:loaded?.custom, pending:enabled && !loaded, detected:(loaded?.confirmed.length || 0)>=2, confirmed:loaded?.confirmed || [], additional, artists, edit, apply,
     async importFile(file?: File) {
       if (!file) return
       try {

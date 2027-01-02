@@ -1,4 +1,5 @@
-import {artistCredits, artistName, collaborators, edition, guestTag, labelNames, nameKey, sameEdition, splitArtists, type Metadata} from './vocalMetadata.ts'
+import {artistCredits, artistName, collaborators, edition, guestTag, labelNames, nameKey, sameEdition, splitArtists, type Metadata, type Contributor} from './vocalMetadata.ts'
+import {isSpotifyCatalogUri} from './catalogIdentity.ts'
 export {artistCredits, collaborators}
 
 export type Word = { at: number; text: string }
@@ -247,7 +248,7 @@ export function timing(r: Recording) {
 // Windows Spotify may expose the crossfade/seek boundary. Only allow the
 // longer studio take when the title and an artist already matched exactly.
 function spotifyWindow(song:Song) {
-  return /spotify/i.test(song.source || '') && song.duration >= 60 && !!song.artist
+  return /spotify/i.test(song.source || '') && !isSpotifyCatalogUri(song.trackId) && song.duration >= 60 && !!song.artist
 }
 function score(candidate: Recording, song: Song, priority: LyricsPriority, actual?: number) {
   if (!valid(candidate)) return -1
@@ -396,35 +397,53 @@ function queries(song: Song) {
   return {fields, free, simplified, guest, broad:fields.toString() !== broad.toString() ? broad : null}
 }
 
-// One v1 search for an unresolved song, even with a single credited artist.
-// Only send title and artist. Names found in another edition stay scoped to it.
-export async function vocalReferences(input:Song, recording:RecordingInfo, names:string[], signal:AbortSignal) {
-  const song = catalogSong(input)
-  const query = queries(song).fields
-  const data = await request('search?'+query,signal)
-  if (!Array.isArray(data)) throw Error('Нет данных LRCLIB')
+// Search only metadata already associated with this recording. Lead, guest and
+// credited aliases get at most three requests; exact transcript alignment stays
+// mandatory before any candidate can supply a singer.
+export async function vocalReferences(input:Song, recording:RecordingInfo, names:string[], signal:AbortSignal, verified:Contributor[] = []) {
+  const recorded={...recording,artist:recording.artist || '',title:recording.title || ''}
+  const trusted = [...new Map([...artistCredits(input),...artistCredits(recorded),
+    ...artistCredits({artist:'',title:'',artists:verified})].map(name=>[nameKey(name),name])).values()]
+  const contributors:Contributor[] = trusted.map(name=>({name,aliases:[...input.artists || [],...recording.artists || [],...verified]
+    .flatMap(a=>typeof a!=='string' && nameKey(a.name)===nameKey(name) ? a.aliases || [] : [])}))
+  const song = catalogSong({...input,artists:contributors.length ? contributors : input.artists})
+  const aliases = [...labelNames(input),...labelNames(recorded),...labelNames({artist:'',title:'',artists:verified})]
+  const searches = new Map<string,URLSearchParams>()
+  for (const artist of [lead(song.artist),...trusted,...aliases]) {
+    if (!artist || searches.has(nameKey(artist))) continue
+    searches.set(nameKey(artist),new URLSearchParams({track_name:song.title,artist_name:artist}))
+  }
+  if (!searches.size) searches.set('',queries(song).fields)
   const references = new Map<string,VocalReference>()
-  for (const row of rank(data.slice(0,50),song)) {
-    if (row.id===recording.id && recording.reference) continue
-    const candidate={artist:row.artistName,title:row.trackName,album:row.albumName}
-    const delta=row.duration-(recording.duration || input.duration)
-    if (recording.title && (!sameEdition(recording,candidate) ||
-      (row.duration && recording.duration && Math.abs(delta)>3 &&
-       !(spotifyWindow(input) && Math.abs(Math.abs(delta)-12)<=2 && Math.abs(row.duration-input.duration)<=15)))) continue
-    if (recording.artist && !artistCredits(recording).some(name=>artistCredits(candidate).some(n=>nameKey(n)===nameKey(name)))) continue
-    const credits = artistCredits({artist:row.artistName,title:row.trackName})
-    for (const text of [row.plainLyrics,row.syncedLyrics]) {
-      if (typeof text!=='string' || text.length>100000 || references.has(text)) continue
-      // Avoid parsing an entire catalogue of unlabelled timed lines on the UI thread.
-      if (!/^(?:\s*\[\d+:[\d.,]+\])*\s*(?:\[[^\d\]]|[^\s[<:：][^:\r\n]{0,71}[:：])/m.test(text)) continue
-      if (!hasVocalTags(text,[...names,...credits,...labelNames(input)])) continue
-      references.set(text,{text,credits})
-      if (references.size===4) return [...references.values()]
+  const expected=new Set([...trusted,...aliases].map(nameKey))
+  let failure:unknown
+  for (const query of [...searches.values()].slice(0,3)) {
+    const data = await request('search?'+query,signal).catch(error=>{failure=error;return null})
+    if (!Array.isArray(data)) {
+      if (signal.aborted || Date.now()<waitUntil) break
+      continue
+    }
+    for (const row of rank(data.slice(0,50),song)) {
+      if (row.id===recording.id && recording.reference) continue
+      const candidate={artist:row.artistName,title:row.trackName,album:row.albumName}
+      const delta=row.duration-(recording.duration || input.duration)
+      if (recording.title && (!sameEdition(recording,candidate) ||
+        (row.duration && recording.duration && Math.abs(delta)>3 &&
+         !(spotifyWindow(input) && Math.abs(Math.abs(delta)-12)<=2 && Math.abs(row.duration-input.duration)<=15)))) continue
+      const credits=artistCredits(candidate)
+      if (expected.size && !credits.some(n=>expected.has(nameKey(n)))) continue
+      for (const text of [row.plainLyrics,row.syncedLyrics]) {
+        if (typeof text!=='string' || text.length>100000 || references.has(text)) continue
+        if (!/^(?:\s*\[\d+:[\d.,]+\])*\s*(?:\[[^\d\]]|[^\s[：:][^：:\r\n]{0,71}[：:])/m.test(text)) continue
+        if (!hasVocalTags(text,[...names,...credits,...aliases])) continue
+        references.set(text,{text,credits})
+        if (references.size===4) return [...references.values()]
+      }
     }
   }
+  if (!references.size && failure) throw failure
   return [...references.values()]
 }
-
 export async function findRecordings(input: Song, signal: AbortSignal, priority: LyricsPriority) {
   const song = catalogSong(input)
   const {fields, free, simplified, guest, broad} = queries(song)

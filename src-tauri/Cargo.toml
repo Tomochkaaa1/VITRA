@@ -1,6 +1,6 @@
 [package]
 name = "vitra"
-version = "0.2.46"
+version = "0.2.52"
 edition = "2021"
 build = "build.rs"
 
@@ -8,7 +8,7 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-windows = {version = "0.62", features = ["Win32_Foundation", "Win32_System_WinRT", "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Media_Control", "Web_Http_Filters", "Storage_Streams", "Foundation"]}
+windows = {version = "0.62", features = ["Win32_Foundation", "Win32_System_WinRT", "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Media_Control", "Web_Http_Filters", "Web_Http_Headers", "Storage_Streams", "Foundation"]}
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 serde = {version = "1", features = ["derive"]}

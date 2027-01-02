@@ -1,31 +1,34 @@
 import {artistCredits, normalizeSong, parseLyrics, type Part, type RecordingInfo, type Sheet, type Song} from './lyrics.ts'
 import {vocalCredits, type Credits} from './vocalCredits.ts'
-import {compact, edition, labelNames, nameKey as key, sameEdition} from './vocalMetadata.ts'
+import {compact, edition, labelNames, nameKey as key, sameEdition, type Contributor} from './vocalMetadata.ts'
 import {evidence, matchScore} from './vocalAlignment.ts'
+import {isSpotifyCatalogUri} from './catalogIdentity.ts'
 import {combine, present, type Layout, type Voice} from './vocalLayout.ts'
 export {align} from './vocalAlignment.ts'
 export {hasDialogue, type Voice, type Layout} from './vocalLayout.ts'
 
 export type DuetInput = {
-  song:Song; sheet:Sheet; recording?:RecordingInfo; reference?:string; source?:string; referenceCredits?:string[]
+  song:Song; sheet:Sheet; recording?:RecordingInfo; reference?:string; source?:string; referenceCredits?:string[]; verifiedCredits?:Contributor[]
 }
 const backingTag = /^(?:back|bg|бэк)/i
 
-export function artistNames(song:Song,recording?:RecordingInfo) {
+export function artistNames(song:Song,recording?:RecordingInfo,verified:Contributor[] = []) {
   const names=new Map<string,string>()
   for (const track of [song,recording]) {
     if (!track) continue
-    const artist=normalizeSong({...track,album:track.album || ''}).artist
-    for (const name of artistCredits({...track,artist})) if (!names.has(key(name))) names.set(key(name),name)
+    const meta={...track,artist:track.artist || '',title:track.title || ''}
+    const artist=normalizeSong({...meta,album:track.album || ''}).artist
+    for (const name of artistCredits({...meta,artist})) if (!names.has(key(name))) names.set(key(name),name)
   }
   for (const name of recording?.guests || []) if (!names.has(key(name))) names.set(key(name),name)
+  for (const name of artistCredits({artist:'',title:'',artists:verified})) if (!names.has(key(name))) names.set(key(name),name)
   return names
 }
 
 type Role = {names:string[]; together:boolean; backing:boolean}
 function roleReader(input:DuetInput,artists:Map<string,string>) {
   const aliases=new Map<string,string|null>()
-  for (const track of [input.song,input.recording]) for (const artist of track?.artists || []) {
+  for (const track of [input.song,input.recording,{artists:input.verifiedCredits}]) for (const artist of track?.artists || []) {
     if (typeof artist==='string') continue
     const allowed=!artist.role || ['primary','featured','vocalist'].includes(artist.role)
     for (const label of [artist.name,...artist.aliases || []]) {
@@ -33,11 +36,12 @@ function roleReader(input:DuetInput,artists:Map<string,string>) {
       aliases.set(id,allowed && (prior===undefined || prior===artist.name) ? artist.name : null)
     }
   }
-  function resolve(label:string) {
+  function resolve(label:string,allowUnknown:boolean) {
     const id=key(label)
-    return aliases.has(id) ? aliases.get(id) : artists.get(id) || label.trim()
+    const anonymous = /^(?:мужской (?:голос|вокал)|женский (?:голос|вокал)|male voice|female voice|(?:голос|voice)\s+[1-9]\d?)$/i.test(label.trim())
+    return aliases.has(id) ? aliases.get(id) : artists.get(id) || (allowUnknown || anonymous ? label.trim() : null)
   }
-  return (section?:string):Role|null=>{
+  return (section?:string,allowUnknown=false):Role|null=>{
     if (!section || /^(?:instrumental|инструментал|проигрыш)/i.test(section)) return null
     const backing=backingTag.test(section)
     const label=section.slice(section.indexOf(':')+1).trim()
@@ -49,22 +53,23 @@ function roleReader(input:DuetInput,artists:Map<string,string>) {
     if (values.some(n=>!key(n) || n.length>72 ||
       /^(?:unknown|uncredited|both|all|together|n\/a|instrumental|неизвестн\p{L}*|вместе|все|оба|обе|artist|singer|tbd|none|guest|\?+)$/iu.test(n) ||
       /^(?:prod(?:uced)?\.?|remix(?:ed)?|producer|composer|written by|lyrics by|продюсер|автор)(?:\s|:|$)/i.test(n))) return null
-    const names=values.map(resolve).filter((n):n is string=>!!n)
+    const names=values.map(label=>resolve(label,allowUnknown)).filter((n):n is string=>!!n)
     if (names.length!==values.length || new Set(names.map(key)).size!==names.length) return null
     return {names,together:names.length>1,backing}
   }
 }
 
-function identity({song,recording}:DuetInput) {
+function identity({song,recording}:DuetInput,strict=true) {
   if (!recording) return 1
-  const a=normalizeSong(song), b=normalizeSong({...recording,album:recording.album || ''})
-  if (!sameEdition(song,recording) || compact(a.title)!==compact(b.title)) return 0
+  const meta={...recording,artist:recording.artist || song.artist,title:recording.title || song.title}
+  const a=normalizeSong(song), b=normalizeSong({...meta,album:recording.album || ''})
+  if (!sameEdition(song,meta) || compact(a.title)!==compact(b.title)) return 0
   const known=new Set([...artistNames(song).keys(),...labelNames(song).map(key)])
-  const actual=[...artistCredits({...recording,artist:b.artist}),b.artist].map(key)
+  const actual=[...artistCredits({...meta,artist:b.artist}),b.artist].map(key)
   if (known.size && actual.length && !actual.some(id=>known.has(id))) return 0
   const delta=recording.duration-song.duration
-  const short=/spotify/i.test(song.source || '') && delta>=9 && delta<=15
-  if (recording.duration && song.duration && Math.abs(delta)>4 && !short) return 0
+  const short=/spotify/i.test(song.source || '') && !isSpotifyCatalogUri(song.trackId) && delta>=9 && delta<=15
+  if (recording.duration && song.duration && Math.abs(delta)>(strict ? 4 : 10) && !short) return 0
   return (a.album && b.album && compact(a.album)!==compact(b.album) ? .85 : 1) * (short ? .95 : 1)
 }
 
@@ -95,8 +100,9 @@ function withResponses(original: Part[], reference: Part[], cuts: Map<number,num
   })
 }
 
-function matchesTiming(credit:Credits, sheet:Sheet, playback:number, catalogue?:number) {
+function matchesTiming(credit:Credits, sheet:Sheet, playback:number, catalogue?:number, authoritative=false) {
   const {duration,anchors} = credit
+  if (authoritative && Math.abs(duration-playback)>3) return false
   // Spotify can report a seek limit about 12 seconds before the end of
   // the transcript. Validate against the LRC, never trim or rescale it.
   const short = duration - Math.min(playback,catalogue || playback)
@@ -115,13 +121,13 @@ export function creditsForSong(song: Song) {
 function reviewed({song, sheet, recording}: DuetInput, artists: Map<string,string>) {
   if (!sheet.timed || !song.duration) return
   const title = compact(normalizeSong(song).title)
-  if (recording && compact(normalizeSong({...recording,album:''}).title) !== title) return
+  if (recording?.title && compact(normalizeSong({...recording,artist:recording.artist || song.artist,album:''}).title) !== title) return
   // Hints from other catalogue entries must never override the selected edition.
   const selected = recording?.guests ? artistNames(song,{...recording,guests:undefined}) : artists
   if (!selected.size) return
   const credit = creditsForSong(song).find(c=>
     [...selected.keys()].every(id=>c.artists.some(n=>key(n) === id)) &&
-    matchesTiming(c,sheet,song.duration,recording?.duration))
+    matchesTiming(c,sheet,song.duration,recording?.duration,isSpotifyCatalogUri(song.trackId)))
   if (!credit) return
   if (selected.size===1) artists.clear()
   for (const name of credit.artists) artists.set(key(name),name)
@@ -142,14 +148,19 @@ function reviewed({song, sheet, recording}: DuetInput, artists: Map<string,strin
 // vocalist alone must not activate dialogue mode.
 export function candidate(input:DuetInput):Layout|null {
   const {song,sheet,recording,reference}=input
-  const quality=identity(input)
-  if (!quality) return null
-  const artists=artistNames(song,recording)
+  const strictQuality=identity(input)
+  const directQuality=identity(input,false)
+  if (!directQuality) return null
+  // Credits discover participants. Only an explicit line annotation can place one.
+  const artists=artistNames(song,recording,input.verifiedCredits)
+  if (reference && input.referenceCredits) for (const name of input.referenceCredits) {
+    if (key(name) && !artists.has(key(name))) artists.set(key(name),name)
+  }
   const role=roleReader(input,artists)
   const original=parts(sheet)
   function arrange(tags:(string|undefined)[],source:string,cuts=new Map<number,number>(),
-    scores?:number[],starts?:Set<number>):Layout|null {
-    const roles=tags.map(tag=>role(tag))
+    scores?:number[],starts?:Set<number>,allowUnknown:(tag?:string)=>boolean=()=>false):Layout|null {
+    const roles=tags.map(tag=>role(tag,allowUnknown(tag)))
     let shift=0
     for (const part of cuts.keys()) {
       const i=part+shift++
@@ -175,29 +186,65 @@ export function candidate(input:DuetInput):Layout|null {
     }))
     return rows.some(row=>row.some(Boolean)) ? present(rows,[...artists.values()],source) : null
   }
-  function compare(raw:string,source:string) {
+  function compare(raw:string,source:string,quality:number,manual=false) {
     const cuts=new Map<number,number>()
-    const other=parts(parseLyrics(raw,[...artists.values(),...labelNames(song),...input.referenceCredits || []])).map(p=>{
-      const r=role(p.section)
+    // AMLL explicitly identifies TTML agents even when the song catalogue has
+    // only one credit. An extra agent must be corroborated by the actual
+    // aligned transcript, never by one isolated unknown annotation.
+    const hidden=source==='AMLL' && artists.size===1
+    const other=parts(parseLyrics(raw,[...artists.values(),...labelNames(song),...labelNames({artist:'',title:'',artists:input.verifiedCredits}),...input.referenceCredits || []])).map(p=>{
+      const r=role(p.section,manual || hidden)
       const name=r?.names.join(' & ') || (r?.together ? 'Both' : '')
       return {text:p.text,section:r ? (r.backing ? 'Background' : 'Vocal')+(name ? ': '+name : '') : undefined}
     })
     const target=withResponses(original,other,cuts)
     const matches=evidence(target,other)
+    const corroborated=new Set<string>()
+    if (hidden) {
+      let anchored=false
+      const counts=new Map<string,{parts:number;lead:number}>()
+      for (const m of matches) {
+        if (m.similarity!==1 || m.coverage<.95 || m.context<.8) continue
+        const r=role(m.tag,true)
+        if (!r || r.together || r.names.length!==1) continue
+        const id=key(r.names[0])
+        if (artists.has(id)) { if (!r.backing) anchored=true; continue }
+        const count=counts.get(id) || {parts:0,lead:0}
+        count.parts++; if (!r.backing) count.lead++
+        counts.set(id,count)
+      }
+      if (anchored) for (const [id,count] of counts) if (count.parts>=2 && count.lead) corroborated.add(id)
+    }
+    const allowUnknown=(tag?:string)=>manual || (!!corroborated.size &&
+      !!role(tag,true)?.names.every(n=>artists.has(key(n)) || corroborated.has(key(n))))
     const scores=matches.map(m=>{
-      const r=role(m.tag)
+      const r=role(m.tag,allowUnknown(m.tag))
       const identified=r?.names.length && r.names.every(n=>artists.has(key(n)))
       return matchScore(m,quality,identified ? 1 : r?.together ? .9 : .75)
     })
-    return arrange(matches.map(m=>m.tag),source,cuts,scores)
+    return arrange(matches.map(m=>m.tag),source,cuts,scores,undefined,allowUnknown)
   }
-  if (reference) return compare(reference,input.source || 'Ваш файл')
-  const sections=reviewed(input,artists)
+  if (reference) {
+    const manual=!input.source
+    const quality=manual ? directQuality : strictQuality
+    return quality ? compare(reference,input.source || 'Ваш файл',quality,manual) : null
+  }
+  const sections=strictQuality ? reviewed(input,artists) : undefined
   const verified=sections && arrange(sections.tags,'Проверенные партии',new Map(),undefined,sections.starts)
-  if (verified) return verified
-  const embedded=arrange(original.map(p=>p.section),'Разметка в тексте')
-  const companion=recording?.reference ? compare(recording.reference,'LRCLIB') : null
-  return combine([embedded,companion].filter((v):v is Layout=>!!v),[...artists.values()],true)
+  // Selected lyrics are already edition-checked. A modest duration difference
+  // must not discard their own marks. Unknown extra names need explicit,
+  // repeated evidence when the catalogue already names multiple participants.
+  const tags=original.map(p=>p.section)
+  const labelKey=(tag?:string)=>tag?.includes(':') ? key(tag.slice(tag.indexOf(':')+1)) : ''
+  const counts=new Map<string,number>()
+  for (const tag of tags) if (tag && !backingTag.test(tag) && labelKey(tag))
+    counts.set(labelKey(tag),(counts.get(labelKey(tag)) || 0)+1)
+  const embedded=arrange(tags,'Разметка в тексте',new Map(),undefined,undefined,
+    tag=>!!tag && (artists.size<=1 || (counts.get(labelKey(tag)) || 0)>=2))
+  const companion=strictQuality && recording?.reference ? compare(recording.reference,'LRCLIB',strictQuality) : null
+  // Never silently override an explicit contradictory label with a reviewed
+  // timing profile or a separate transcript. Only compatible evidence merges.
+  return combine([verified,embedded,companion].filter((v):v is Layout=>!!v),[...artists.values()],true)
 }
 export function layout(input:DuetInput) {
   const plan=candidate(input)

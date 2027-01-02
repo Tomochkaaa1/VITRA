@@ -3,6 +3,7 @@ mod desktop;
 mod displays;
 mod files;
 mod music;
+mod musicbrainz;
 mod note_editor;
 mod playlist;
 mod volume;
@@ -307,6 +308,8 @@ fn main() {
             music::media_state,
             music::media_art,
             music::deezer_covers,
+            musicbrainz::musicbrainz_recordings,
+            musicbrainz::musicbrainz_recording,
             music::media_action,
             music::media_volume,
             open_note_editor,

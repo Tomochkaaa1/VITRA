@@ -1,6 +1,6 @@
 import { artistNames, hasDialogue, candidate, type DuetInput, type Layout } from './duet'
-import {combine} from './vocalLayout'
-import {nameKey, sameEdition} from './vocalMetadata'
+import {combine, distinct} from './vocalLayout'
+import {nameKey, sameEdition, type Contributor} from './vocalMetadata'
 import { artistCredits, normalizeSong, type VocalReference } from './lyrics'
 
 // The optional catalogue is searched locally. Only a public file ID is sent
@@ -44,7 +44,7 @@ async function catalogue() {
 }
 const clean = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
 async function communityFiles(input: DuetInput) {
-  const artists = artistNames(input.song,input.recording)
+  const artists = artistNames(input.song,input.recording,input.verifiedCredits)
   const files = new Map<string,number>()
   if (!artists.size) return []
   const title = clean(normalizeSong(input.song).title)
@@ -80,9 +80,9 @@ async function communityFiles(input: DuetInput) {
 
 // A worker lives for one song. It can ask the main thread for a queued
 // LRCLIB request or an inert XML parse, and is terminated on track changes.
-type Message = {input:DuetInput; community:boolean; online:boolean} |
-  {references:VocalReference[]; failed?:boolean} | {ttml:string}
-let input:DuetInput, community=false, failed=false, result:Layout | null=null
+type Message = {input:DuetInput; community:boolean; online:boolean; metadataOnline:boolean} |
+  {contributors:Contributor[]; failed?:boolean} | {references:VocalReference[]; failed?:boolean} | {ttml:string}
+let input:DuetInput, community=false, online=false, failed=false, result:Layout | null=null
 let files:string[] | undefined
 const plans:Layout[]=[]
 let names:string[]=[]
@@ -96,25 +96,50 @@ function consider(reference:string,source:string,referenceCredits?:string[]) {
   catch { failed=true }
 }
 function complete() {
-  return result?.source==='Проверенные партии' || (hasDialogue(result) &&
+  return hasDialogue(result) && ((result?.source==='Проверенные партии' && !result.conflicts?.some(row=>row.some(Boolean))) ||
     input.sheet.lines.every((line,i)=>!line.text || result?.rows[i].every(v=>v && v.state!=='unknown')))
+}
+function local() {
+  names=[...artistNames(input.song,input.recording,input.verifiedCredits).values()]
+  plans.length=0; result=null
+  const first=candidate(input)
+  if (first?.source.includes('Проверенные партии')) names=distinct([...first.order,...names])
+  add(first)
+}
+function done() {
+  // Artist credits are possible participants. Explicit recording-level vocal
+  // relations and non-conflicting lead marks are stronger evidence, not a way
+  // of guessing any unmarked lines.
+  const partial=combine(plans,names,true)
+  const vocalists=artistCredits({artist:'',title:'',artists:(input.verifiedCredits || []).filter(a=>typeof a!=='string' && a.role==='vocalist')})
+  const confirmed=distinct([...vocalists,...(partial?.rows.flatMap(row=>row.flatMap(v=>
+    [v,v?.echo?.voice].filter(voice=>voice && !voice.backing).flatMap(voice=>voice?.performers || []))) || [])])
+  self.postMessage({result,failed,freshEvidence:!!partial,participants:distinct([...names,...partial?.order || []]),confirmed})
+}
+function requestReferences() {
+  if (!complete() && online && names.length) {
+    self.postMessage({lookup:names,verifiedCredits:input.verifiedCredits || []})
+    return true
+  }
+  return false
 }
 self.onmessage = async ({data}:{data:Message}) => {
   try {
     if ('input' in data) {
       input = data.input
       community = data.community
-      names=[...artistNames(input.song,input.recording).values()]
-      const local=candidate(input)
-      if (local?.source==='Проверенные партии') names=local.order
-      add(local)
-      if (input.reference || complete()) { self.postMessage({result}); return }
-      if (data.online && names.length) {
-        self.postMessage({lookup:names})
-        return
-      }
+      online = data.online
+      local()
+      if (input.reference || complete()) { done(); return }
+      if (data.metadataOnline) { self.postMessage({creditsLookup:true}); return }
+      if (requestReferences()) return
+    } else if ('contributors' in data) {
+      failed ||= !!data.failed
+      input={...input,verifiedCredits:data.contributors}
+      local()
+      if (requestReferences()) return
     } else if ('references' in data) {
-      failed = !!data.failed
+      failed ||= !!data.failed
       for (const {text,credits} of data.references) consider(text,'LRCLIB',credits)
     } else consider(data.ttml,'AMLL')
     if (!complete() && community) {
@@ -128,5 +153,5 @@ self.onmessage = async ({data}:{data:Message}) => {
       }
     }
   } catch { failed=true }
-  self.postMessage({result,failed})
+  done()
 }

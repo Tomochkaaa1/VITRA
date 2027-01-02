@@ -5,7 +5,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 const webgl = !!process.env.VITRA_TEST_WEBGL
-const browser = await chromium.launch({channel:'chrome',args:webgl ? ['--enable-unsafe-swiftshader'] : ['--disable-webgl']})
+const browser = await chromium.launch({...process.env.VITRA_CHROME_EXECUTABLE ? {executablePath:process.env.VITRA_CHROME_EXECUTABLE} : {channel:'chrome'},args:webgl ? ['--enable-unsafe-swiftshader'] : ['--disable-webgl']})
 const origin = 'https://appassets.androidplatform.net'
 const errors = [], external = []
 const page = await browser.newPage({viewport:{width:360,height:740},hasTouch:true,isMobile:true,reducedMotion:'reduce'})

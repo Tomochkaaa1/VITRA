@@ -128,7 +128,16 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
   const last = useRef(value)
   const [present, keep] = useState(open)
   const clock = useRef({t:0, content:0})
-  useLayoutEffect(() => { if (value || !present) last.current = value })
+  const afterClose = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    if (value || !present) last.current = value
+    // Keep hidden foreground styles until React has committed the collapsed
+    // shell (or unmounted the free popup). Avoid a last-frame full-size flash.
+    if (!open && !present && afterClose.current) {
+      afterClose.current()
+      afterClose.current = null
+    }
+  })
   useLayoutEffect(() => {
     if (!open && !present) return
     const panel = spec.panel(), anchor = spec.anchor()
@@ -157,7 +166,17 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
     layer.setAttribute('aria-hidden', 'true')
     layer.setAttribute('data-glass-skip','')
     panel.dataset.morphing = 'liquid'
-    const items = Array.from(panel.querySelectorAll<HTMLElement>(spec.items ?? ':scope > :not(.liquid-optics)'))
+    const items = new Set<HTMLElement>()
+    const collect = () => {
+      const current = Array.from(panel.querySelectorAll<HTMLElement>(spec.items ?? ':scope > :not(.liquid-optics)'))
+        .filter(item => !item.closest('.liquid-optics,.liquid-morph'))
+      for (const item of current) if (!items.has(item)) {
+        items.add(item)
+        item.setAttribute('data-morph-content', '')
+      }
+      return current
+    }
+    collect()
     const icon = source?.querySelector<HTMLElement>('button[data-morph-trigger]') ?? source
     panel.append(layer)
     let renderer = lensFor(panel, layer, origin(), panel.getBoundingClientRect(), options)
@@ -171,6 +190,7 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
       delete panel.dataset.morphing
       icon?.style.removeProperty('--morph-icon')
       for (const item of items) {
+        item.removeAttribute('data-morph-content')
         item.style.removeProperty('opacity')
         item.style.removeProperty('translate')
       }
@@ -198,7 +218,9 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
       previous = now
       if (prefersReducedMotion() || !panel.isConnected || (open ? time.t >= 1 : time.t <= 0)) {
         observer.disconnect()
-        release()
+        if (!open && present && panel.isConnected && !prefersReducedMotion())
+          afterClose.current = release
+        else release()
         finish()
         return false
       }
@@ -221,16 +243,23 @@ export function useLiquidMorph<T>(value: T, spec: Morph): T {
       layer.style.opacity = String(1 - smooth(.72, .99, t))
       const gap = renderer.frame(t)
       const covered = t >= .48 ? 1 : 1 - smooth(4, 17, gap)
-      items.forEach((item, index) => {
+      // Full-sized controls must stay hidden until the resting live glass
+      // takes over. The same geometry gate hides them before a close shrinks.
+      const contentGate = smooth(.72, .9, t)
+      collect().forEach((item, index) => {
         const start = .34 + Math.min(index, 7) * Math.min(.062, 36 / options.duration)
-        const opacity = covered * smooth(start, start + .2, time.content)
+        const opacity = covered * contentGate * smooth(start, start + .2, time.content)
         item.style.opacity = String(opacity)
         item.style.translate = '0 ' + (1 - opacity) * 5 + 'px'
       })
       return true
     }
     const stop = step() ? renderer.run(step) : () => {}
-    return () => { stop(); observer.disconnect(); release(); cleanupPosition() }
+    return () => {
+      stop(); observer.disconnect()
+      if (afterClose.current === release) afterClose.current = null
+      release(); cleanupPosition()
+    }
   }, [open])
   return open ? value : present ? last.current : value
 }

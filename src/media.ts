@@ -3,6 +3,7 @@ import { android, invoke } from './playerPlatform'
 import { native, report } from './model'
 import { useArtwork, usePlaylistArt } from './artwork'
 import type { Song } from './lyrics'
+import {trustedSpotifySong, type SpotifyCatalogTrack} from './catalogIdentity'
 
 export type Action = 'toggle' | 'previous' | 'next' | 'seek' | 'shuffle' | 'repeat'
 export type PlaylistTrack = {
@@ -13,7 +14,7 @@ export type Media = Song & {
   source: string; position: number; playing: boolean; rate: number; shuffle: boolean
   activeQueueId?: string
   repeat: number; can: Record<Action, boolean>
-  queue?: { previous: (PlaylistTrack | null)[]; next: (PlaylistTrack | null)[] } | null
+  queue?: { current?: PlaylistTrack & SpotifyCatalogTrack; previous: (PlaylistTrack | null)[]; next: (PlaylistTrack | null)[] } | null
 }
 type Snapshot = Media & { stamp: number; history?: PlaylistTrack[]; forward?: PlaylistTrack[] }
 const samples = ['Первый фонарь','У причала','На краю лета','Вечерний поезд','Свет в окнах','Домой']
@@ -164,6 +165,8 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
     if (includeQueue.current) void refresh.current()
   }, [preload])
   const identity = media ? JSON.stringify([media.source, media.artist, media.title, media.album, media.trackId, media.isrc, media.artists, media.albumArtist]) : ''
+  const catalog=media && !android ? trustedSpotifySong(media,media.queue?.current) : null
+  const catalogIdentity=catalog ? JSON.stringify([catalog.source,catalog.trackId,catalog.artist,catalog.artists,catalog.album,catalog.isrc,catalog.duration]) : ''
   useEffect(() => {
     let alive = true, timer = 0, serial = 0
     setError(false)
@@ -357,7 +360,7 @@ export function useMedia(full: boolean, example = false, inert = false, onlineAr
       setSwitching(false)
     }
   }
-  return { media, pending:snapshot === undefined, ...artwork, error, clock, reducedMotion, act, identity, fake,
+  return { media, catalog, catalogIdentity, pending:snapshot === undefined, ...artwork, error, clock, reducedMotion, act, identity, fake,
     canSelect, selectTrack, switching, mini, nearby,
     refresh: () => refresh.current() }
 }

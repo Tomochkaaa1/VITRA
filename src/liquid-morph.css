@@ -1,6 +1,18 @@
 button[data-morph-trigger] { touch-action:none; user-select:none }
 [data-morph-trigger] > svg:first-child { opacity:var(--morph-icon,1) }
 .queue-shell[data-morphing=liquid] button { background:none; transition:none; outline:none }
+/* The full-size hit area remains mounted during the morph, but its hover
+   highlight must never appear outside the moving glass. */
+.queue-shell[data-morphing] > button { background:transparent!important; transition:none; outline:none }
+.volume-pop[data-morphing] .volume-slider,
+[data-morphing] [data-morph-content] { transition:none!important }
+/* A scroll thumb otherwise remains at the full resting menu height. Keep
+   its layout space and scroll position, but hide its paint until handoff. */
+.music-stage [data-morphing=liquid] { scrollbar-color:transparent transparent }
+.text-menu[data-morphing=liquid] > :not(.liquid-optics,.liquid-morph) { opacity:0!important }
+/* A history row can mount between frames; let the shared morph clock reveal
+   it only after it has joined the foreground animation. */
+.queue-shell[data-morphing] .queue-content li:not([data-morph-content]) { opacity:0!important }
 .music-stage [data-morph-hot] { background:#ffffff31!important; box-shadow:inset 0 0 0 1px #ffffff42 }
 .music-stage [data-morphing=liquid] {
   isolation:isolate; animation:none!important; transition:none!important;

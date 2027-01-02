@@ -16,7 +16,17 @@ struct Track {
     artist: String,
     duration: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    album: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<String>,
+    #[serde(rename = "trackId", skip_serializing_if = "Option::is_none")]
+    track_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artists: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isrc: Option<String>,
+    #[serde(rename = "catalogVerified", skip_serializing_if = "Option::is_none")]
+    catalog_verified: Option<bool>,
 }
 
 impl Track {
@@ -62,7 +72,12 @@ impl History {
             title: title.into(),
             artist: media["artist"].as_str().unwrap_or_default().into(),
             duration: media["duration"].as_f64().unwrap_or_default(),
+            album: None,
             image: None,
+            track_id: None,
+            artists: None,
+            isrc: None,
+            catalog_verified: None,
         };
         let ordered =
             media["shuffle"] != true && media["repeat"] != 1 && media["can"]["next"] == true;
@@ -107,10 +122,95 @@ impl History {
 
 #[derive(Deserialize, Serialize)]
 struct Queue {
-    #[serde(skip_serializing)]
     current: Track,
     previous: Vec<Option<Track>>,
     next: Vec<Option<Track>>,
+}
+
+
+fn catalog_uri(value: &str) -> bool {
+    value.strip_prefix("spotify:track:").is_some_and(|id|
+        id.len() == 22 && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+fn catalog_isrc(value: &str) -> bool {
+    let b = value.as_bytes();
+    b.len() == 12 && b[..2].iter().all(u8::is_ascii_uppercase)
+        && b[2..5].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && b[5..].iter().all(u8::is_ascii_digit)
+}
+fn catalog_text(value: &str) -> bool {
+    !value.trim().is_empty() && value.chars().count() <= 240
+        && !value.chars().any(char::is_control)
+}
+fn catalog_key(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+fn valid_artists(track: &Track) -> bool {
+    let Some(artists) = &track.artists else { return false };
+    if artists.is_empty() || artists.len() > 16 || !artists.iter().all(|name| catalog_text(name)) {
+        return false;
+    }
+    let primary = catalog_key(&track.artist);
+    catalog_key(&artists[0]) == primary || [", ", " & ", "; "].iter()
+        .any(|sep| catalog_key(&artists.join(sep)) == primary)
+}
+// History/queue/cover compatibility is unchanged. Only the optional catalog
+// identity is gated more strictly, with the known Windows-short timeline case.
+fn catalog_matches(track: &Track, media: &Value) -> bool {
+    if !track.track_id.as_deref().is_some_and(catalog_uri)
+        || !catalog_text(&track.title) || !catalog_text(&track.artist)
+        || !track.duration.is_finite() || !(0.01..604800.).contains(&track.duration)
+    { return false; }
+    let artist = media["artist"].as_str().unwrap_or_default();
+    if !catalog_text(artist) { return false; }
+    let actual = catalog_key(artist);
+    let first = catalog_key(&track.artist);
+    let legacy_artist = actual == first || actual.split([',',';','&']).any(|s| s.trim() == first);
+    let structured_artist = valid_artists(track) && track.artists.as_ref().is_some_and(|names|
+        catalog_key(&names[0]) == actual || [", ", " & ", "; "].iter()
+            .any(|sep| catalog_key(&names.join(sep)) == actual));
+    if !legacy_artist && !structured_artist { return false; }
+    let album = track.album.as_deref().unwrap_or_default();
+    let media_album = media["album"].as_str().unwrap_or_default();
+    if !album.trim().is_empty() && !catalog_text(album) { return false; }
+    let both_albums = !album.trim().is_empty() && !media_album.trim().is_empty();
+    let same_album = both_albums && catalog_key(album) == catalog_key(media_album);
+    if both_albums && !same_album { return false; }
+    let duration = media["duration"].as_f64().unwrap_or_default();
+    if duration <= 0. || !duration.is_finite() {
+        return same_album;
+    }
+    let delta = track.duration - duration;
+    delta.abs() <= 3. || (same_album && delta > 0. && delta <= 30. && delta <= track.duration * 0.15)
+}
+fn clear_catalog_fields(value: &mut Value) {
+    if let Some(object) = value.as_object_mut() {
+        for field in ["trackId","artists","isrc","catalogVerified"] { object.remove(field); }
+    }
+}
+fn validated_queue(queue: &Queue, media: &Value, age: Duration) -> Value {
+    let mut value = json!(queue);
+    // Previous/next are navigation hints, never identity for the active recording.
+    for field in ["previous","next"] {
+        if let Some(items) = value[field].as_array_mut() {
+            for item in items { clear_catalog_fields(item); }
+        }
+    }
+    if age > Duration::from_secs(2) || !catalog_matches(&queue.current,media) {
+        clear_catalog_fields(&mut value["current"]);
+        return value;
+    }
+    if let Some(current) = value["current"].as_object_mut() {
+        let artists = valid_artists(&queue.current);
+        if !artists { current.remove("artists"); }
+        let verified = artists && queue.current.catalog_verified == Some(true)
+            && queue.current.album.as_deref().is_some_and(catalog_text);
+        if !verified { current.remove("catalogVerified"); }
+        if !verified || !queue.current.isrc.as_deref().is_some_and(catalog_isrc) {
+            current.remove("isrc");
+        }
+    }
+    value
 }
 
 #[derive(Default)]
@@ -206,16 +306,18 @@ impl Spotify {
         let current = &queue.current;
         let artist = media["artist"].as_str()?.to_lowercase();
         let first = current.artist.trim().to_lowercase();
-        if time.elapsed() > Duration::from_secs(3)
+        let age = time.elapsed();
+        let legacy_artist = first.is_empty() || artist.is_empty() || artist == first
+            || artist.split([',', ';', '&']).any(|s| s.trim() == first);
+        // A new bridge may have structured credits where Windows still reports only the first artist.
+        let catalog_artist = age <= Duration::from_secs(2) && catalog_matches(current,media);
+        if age > Duration::from_secs(3)
             || current.title.trim() != media["title"].as_str()?.trim()
-            || (!first.is_empty()
-                && !artist.is_empty()
-                && !artist.split([',', ';', '&']).any(|s| s.trim() == first)
-                && artist != first)
+            || (!legacy_artist && !catalog_artist)
         {
             return None;
         }
-        Some(json!(queue))
+        Some(validated_queue(queue, media, age))
     }
 }
 
@@ -274,6 +376,81 @@ mod tests {
         }
         assert_eq!(current["forward"].as_array().unwrap().len(), 8);
         assert_eq!(current["forward"][7]["title"], "8");
+    }
+
+
+    #[test]
+    fn current_catalog_identity_does_not_change_playback_or_neighbors() {
+        let spotify = Spotify::default();
+        let uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA";
+        let rich = json!({
+            "title":"C","artist":"VITRA & Guest","duration":283.4,"album":"Fixture",
+            "trackId":uri,"artists":["VITRA","Guest"],"isrc":"USABC2300001","catalogVerified":true
+        });
+        let queue: Queue = serde_json::from_value(json!({
+            "current":rich,"previous":[rich],"next":[rich]
+        })).unwrap();
+        spotify.0.lock().unwrap().reply = Some((Instant::now(),queue));
+        let mut media = song("C");
+        media["duration"]=json!(265.042);
+        media["album"]=json!("Fixture");
+        media["position"]=json!(26.);
+        let result=spotify.read(&media).expect("structured primary supports exact current recording");
+        assert_eq!(result["current"]["trackId"],uri);
+        assert_eq!(result["current"]["duration"],283.4);
+        assert_eq!(result["current"]["artists"],json!(["VITRA","Guest"]));
+        assert_eq!(result["current"]["isrc"],"USABC2300001");
+        assert_eq!(result["current"]["catalogVerified"],true);
+        assert_eq!(media["duration"],265.042);
+        assert_eq!(media["position"],26.);
+        for field in ["previous","next"] {
+            for identity in ["trackId","artists","isrc","catalogVerified"] {
+                assert!(result[field][0].get(identity).is_none());
+            }
+        }
+        let mut other=media.clone();
+        other["album"]=json!("Different edition");
+        assert!(spotify.read(&other).is_none(),"full artist fallback needs exact matching album for shorter duration");
+        other=media.clone();
+        other["duration"]=json!(100.);
+        assert!(spotify.read(&other).is_none(),"implausible recording length rejected");
+        spotify.0.lock().unwrap().reply.as_mut().unwrap().0 -= Duration::from_millis(2200);
+        assert!(spotify.read(&media).is_none(),"structured fallback cannot use an old queue snapshot");
+    }
+
+    #[test]
+    fn legacy_queue_survives_invalid_or_old_catalog_fields() {
+        let spotify=Spotify::default();
+        let rich=json!({
+            "title":"C","artist":"VITRA","duration":180.,"album":"Fixture",
+            "trackId":"spotify:local:Artist:Album:Track:180",
+            "artists":["VITRA","Guest"],"isrc":"malformed","catalogVerified":true
+        });
+        let queue:Queue=serde_json::from_value(json!({
+            "current":rich,"previous":[],"next":[song("D")]
+        })).unwrap();
+        spotify.0.lock().unwrap().reply=Some((Instant::now(),queue));
+        let mut media=song("C");
+        media["album"]=json!("Fixture");
+        let result=spotify.read(&media).unwrap();
+        assert_eq!(result["next"][0]["title"],"D");
+        assert!(result["current"].get("trackId").is_none());
+        assert!(result["current"].get("artists").is_none());
+        {
+            let mut bridge=spotify.0.lock().unwrap();
+            let current=&mut bridge.reply.as_mut().unwrap().1.current;
+            current.track_id=Some("spotify:track:AAAAAAAAAAAAAAAAAAAAAA".into());
+            current.catalog_verified=None;
+        }
+        let result=spotify.read(&media).unwrap();
+        assert_eq!(result["current"]["trackId"],"spotify:track:AAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(result["current"]["artists"],json!(["VITRA","Guest"]));
+        assert!(result["current"].get("isrc").is_none());
+        assert!(result["current"].get("catalogVerified").is_none());
+        spotify.0.lock().unwrap().reply.as_mut().unwrap().0 -= Duration::from_millis(2200);
+        let old=spotify.read(&media).unwrap();
+        assert_eq!(old["next"][0]["title"],"D");
+        assert!(old["current"].get("trackId").is_none());
     }
 
     #[test]

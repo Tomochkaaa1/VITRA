@@ -399,6 +399,10 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   width:var(--queue-width); height:min(calc(5 * var(--track-height) + 60px),100dvh - 40px);
   background:#1b161edb; border-radius:27px; box-shadow:0 18px 52px -10px #0e061c59;
 }
+/* Four rows when empty history is condensed or only one prior track exists. */
+.queue-shell[data-open=true]:has(.queue-content ol > li:nth-child(4):last-child) {
+  height:min(calc(4 * var(--track-height) + 60px),100dvh - 40px);
+}
 .queue-shell > button {
   display:flex; align-items:center; width:100%; height:var(--key-size); border-radius:22px;
   font-weight:600; font-size:17px; letter-spacing:-.025em; transition:background .16s;
@@ -447,6 +451,9 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
 .queue-content time { font-variant-numeric:tabular-nums }
 :is(.queue-content,.playlist) .queue-empty { flex:1; display:flex; justify-content:space-between }
 .queue-empty::after { content:'—' }
+.queue-content .queue-history-empty { display:grid; place-items:center }
+.queue-content .queue-history-empty .queue-empty { display:block; text-align:center }
+.queue-history-empty .queue-empty::after { content:none }
 
 @media (max-width:760px) {
   .music-stage .player-tools:has(.queue-anchor) { grid-template-columns:auto minmax(0,1fr) auto; gap:8px }

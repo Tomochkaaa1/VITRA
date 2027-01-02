@@ -47,71 +47,80 @@ function cache(key: string, entry: Entry) {
   } catch { /* Can still show the chosen recording for this session. */ }
 }
 export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online', priority: LyricsPriority) {
-  const { media, fake } = player
-  const title = media?.title?.trim() || '', artist = media?.artist?.trim() || ''
-  const album = media?.album || '', duration = Math.round(media?.duration || 0)
-  const source = media?.source
-  const key = 'song:' + JSON.stringify([artist, title, album])
+  const { media, fake, catalog, catalogIdentity } = player
+  const song=catalog || media
+  const title = song?.title?.trim() || '', artist = song?.artist?.trim() || ''
+  const album = song?.album || '', duration = Math.round(song?.duration || 0)
+  const source = song?.source
+  // Keep the user's imported file and offset at their existing key. Auto
+  // catalogue lookups get an exact track identity so a corrected Spotify
+  // duration cannot reuse a previous incorrect timed-lyrics result.
+  const key = 'song:' + JSON.stringify([media?.artist?.trim() || '',media?.title?.trim() || '',media?.album || ''])
+  const onlineKey = catalogIdentity ? 'spotify-catalog:' + catalogIdentity : key
   const [revision, retry] = useState(0)
   const [state, set] = useState<State>({key:'', status:'off'})
   const [choice, choose] = useState<(Choice & {key:string}) | null>(null)
   const [offset, setOffset] = useState(0)
-  const current = useRef(key)
-  current.current = key
+  const current = useRef(onlineKey)
+  current.current = onlineKey
   useEffect(() => { setOffset(Number(read('offset:' + key)) || 0) }, [key])
-  useEffect(() => { choose(previous => previous?.key === key ? previous : null) }, [key])
+  useEffect(() => { choose(previous => previous?.key === onlineKey ? previous : null) }, [onlineKey])
   useEffect(() => {
-    if (!title) { set({key, status:'off'}); return }
-    if (fake) { set({key, text:sampleLyrics, status:'ready'}); return }
+    if (!title) { set({key:onlineKey, status:'off'}); return }
+    if (fake) { set({key:onlineKey, text:sampleLyrics, status:'ready'}); return }
     const local = read(key)
-    if (local) { set({key, text:local, status:'ready', local:true}); return }
-    if (choice?.key === key) { set({...choice, picked:true, status:'ready'}); return }
-    const stored = read('lrclib:' + key)
+    if (local) { set({key:onlineKey, text:local, status:'ready', local:true}); return }
+    if (choice?.key === onlineKey) { set({...choice, picked:true, status:'ready'}); return }
+    const stored = read('lrclib:' + onlineKey)
     const prior = cachedEntry(stored)
-    const entry = prior && (!prior.recording?.isrc || !media?.isrc || prior.recording.isrc===media.isrc) &&
-      (!prior.recording?.trackId || !media?.trackId || prior.recording.trackId===media.trackId) &&
-      (prior.picked || !prior.duration || !duration || Math.abs(prior.duration-duration)<=3) ? prior : null
-    if (entry?.picked) { set({...entry, key, status:'ready'}); return }
-    if (lookup === 'off') { set({key, status:'off'}); return }
+    const compatible=(entry:Entry|null)=>entry && (!entry.recording?.isrc || !song?.isrc || entry.recording.isrc===song.isrc) &&
+      (!entry.recording?.trackId || !song?.trackId || entry.recording.trackId===song.trackId)
+    const entry = compatible(prior) && (prior!.picked || !prior!.duration || !duration || Math.abs(prior!.duration-duration)<=3) ? prior : null
+    // Explicit user selections survive the metadata upgrade, never silently
+    // promote an old automatic lookup from the flat Windows cache.
+    const oldPick=onlineKey!==key ? cachedEntry(read('lrclib:'+key)) : null
+    const picked=entry?.picked ? entry : oldPick?.picked && compatible(oldPick) ? oldPick : null
+    if (picked) { set({...picked, key:onlineKey, status:'ready'}); return }
+    if (lookup === 'off') { set({key:onlineKey, status:'off'}); return }
     // Recheck older caches and new preferences without blanking the previous text.
     const legacy = entry?.text || (stored && !stored.startsWith('{') ? stored : '')
-    const restore = () => set({key, text:legacy, source:'LRCLIB', recording:entry?.recording, status:'ready'})
+    const restore = () => set({key:onlineKey, text:legacy, source:'LRCLIB', recording:entry?.recording, status:'ready'})
     if (legacy) {
       restore()
       if (lookup === 'cached') return
       if (entry?.recording && entry.searchVersion === 2 && entry.priority === priority &&
           Math.abs((entry.duration || 0)-duration)<=3 && Date.now() - (entry.checkedAt || 0) < 7 * 86400000) return
-    } else if (lookup === 'cached') { set({key, status:'off'}); return }
-    else set({key, status:'loading'})
+    } else if (lookup === 'cached') { set({key:onlineKey, status:'off'}); return }
+    else set({key:onlineKey, status:'loading'})
     let alive = true
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 11500)
     const start = setTimeout(async () => {
       try {
-        const { text, instrumental, recording } = await fetchLyrics({title, artist, album, duration,source,artists:media?.artists,albumArtist:media?.albumArtist,trackId:media?.trackId,isrc:media?.isrc}, controller.signal, priority)
+        const { text, instrumental, recording } = await fetchLyrics({title, artist, album, duration,source,artists:song?.artists,albumArtist:song?.albumArtist,trackId:song?.trackId,isrc:song?.isrc}, controller.signal, priority)
         if (!alive) return
         if (text) {
-          if (recording && media?.trackId) recording.trackId=media.trackId
-          if (recording && media?.isrc) recording.isrc=media.isrc
+          if (recording && song?.trackId) recording.trackId=song.trackId
+          if (recording && song?.isrc) recording.isrc=song.isrc
           if (text.length > 200000 || !parseLyrics(text).lines.length) throw Error()
           if (legacy && parseLyrics(legacy).timed && !parseLyrics(text).timed) return
-          set({key, status:'ready', text, recording, source:'LRCLIB'})
-          cache(key, {text, recording, source:'LRCLIB', priority, checkedAt:Date.now(), searchVersion:2,duration})
+          set({key:onlineKey, status:'ready', text, recording, source:'LRCLIB'})
+          cache(onlineKey, {text, recording, source:'LRCLIB', priority, checkedAt:Date.now(), searchVersion:2,duration})
         } else if (legacy) restore()
-        else set({key, status:instrumental ? 'instrumental' : 'none'})
+        else set({key:onlineKey, status:instrumental ? 'instrumental' : 'none'})
       } catch (e) {
         if (!alive) return
         if (legacy) restore()
-        else set({key, status:'error', msg:e instanceof Error && e.message.includes('LRCLIB')
+        else set({key:onlineKey, status:'error', msg:e instanceof Error && e.message.includes('LRCLIB')
           ? e.message : 'Не удалось подключиться к LRCLIB'})
       } finally { clearTimeout(timeout) }
     }, 420)
     return () => { alive = false; clearTimeout(start); clearTimeout(timeout); controller.abort() }
-  }, [key, title, artist, album, duration, source, lookup, revision, fake, choice, priority, player.identity])
-  const data = state.key === key ? state : {key, status:'loading' as const}
+  }, [key, onlineKey, title, artist, album, duration, source, lookup, revision, fake, choice, priority, player.identity])
+  const data = state.key === onlineKey ? state : {key:onlineKey, status:'loading' as const}
   const linesOnly = priority === 'lines' && !data.local && !data.picked
   const sheet = useMemo(() => {
-    const credits = labelNames({artist,title,album,artists:media?.artists,albumArtist:media?.albumArtist})
+    const credits = labelNames({artist,title,album,artists:song?.artists,albumArtist:song?.albumArtist})
     if (data.recording) credits.push(...artistCredits(data.recording),...data.recording.guests || [])
     const parsed = parseLyrics(data.text ?? '',credits)
     if (linesOnly) for (const line of parsed.lines) {
@@ -119,29 +128,29 @@ export function useLyrics(player: Playback, lookup: 'off' | 'cached' | 'online',
       line.parts?.forEach(part=>{ part.words = undefined })
     }
     return parsed
-  }, [data.text, data.recording, artist, title, linesOnly, player.identity])
+  }, [data.text, data.recording, artist, title, linesOnly, player.identity,catalogIdentity])
   async function importFile(file?: File) {
     if (!file) return
     try {
       if (file.size > 256000 || !/\.(lrc|txt)$/i.test(file.name)) throw Error()
       const text = await file.text()
       if (text.includes('\0') || !parseLyrics(text).lines.length) throw Error()
-      if (current.current !== key) { report('Песня сменилась. Выберите текст ещё раз.'); return }
+      if (current.current !== onlineKey) { report('Песня сменилась. Выберите текст ещё раз.'); return }
       remember(key, text)
       retry(n => n+1)
     } catch { report('Выберите непустой LRC или TXT в UTF-8 до 250 КБ') }
   }
-  return { ...data, sheet, offset, importFile,
+  return { ...data, key, sheet, offset, importFile,
     pick(item: Choice) {
-      if (current.current !== key || fake || !title) return
-      cache(key, {...item, picked:true})
-      choose({...item, key})
+      if (current.current !== onlineKey || fake || !title) return
+      cache(onlineKey, {...item, picked:true})
+      choose({...item, key:onlineKey})
     },
     changeOffset(value: number) {
       const n = Math.round(Math.min(30, Math.max(-30, value))*10)/10
       setOffset(n); remember('offset:' + key, String(n))
     },
-    reload() { remember('lrclib:' + key, ''); choose(null); retry(n => n+1) },
+    reload() { remember('lrclib:' + onlineKey, ''); if (onlineKey!==key && cachedEntry(read('lrclib:'+key))?.picked) remember('lrclib:'+key,''); choose(null); retry(n => n+1) },
     remove() { remember(key, ''); retry(n => n+1) },
   }
 }

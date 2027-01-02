@@ -332,7 +332,8 @@ function NearbyTracks({player}: {player:Playback}) {
   const tracks = [earlier, previous, player.media!, next, later]
   const empty = ['Два трека назад','Предыдущий трек','','Следующий трек','Через один трек']
   return <ol aria-live="polite" aria-busy={player.switching}>
-    {tracks.map((track,i) => <TrackRow key={i} player={player} track={track} offset={i-2}
+    {!android && !earlier && !previous && <li className="queue-history-empty"><span className="queue-empty">Начни слушать</span></li>}
+    {tracks.map((track,i) => !android && i < 2 && !track ? null : <TrackRow key={i} player={player} track={track} offset={i-2}
       between={i < 2 ? previous : next} empty={empty[i]}/>)}
   </ol>
 }
@@ -430,7 +431,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
   const duet = useDuet(player,lyrics,config.music,!intro && visible)
   const automatic = config.music.duetMode !== 'off'
   const duetStatus = !automatic ? 'Выключено' : duet.pending ? 'Проверка…' : duet.layout ? 'Активен' :
-    !visible || fake || !lyrics.text ? 'Авто' : 'Нет разметки'
+    !visible || fake || !lyrics.text ? 'Авто' : duet.detected ? 'Дуэт без разметки' : duet.additional.length ? 'Найден вокалист' : 'Нет разметки'
   const vocalFile = useRef<HTMLInputElement>(null)
   const editorPosition = useRef(0)
   const {stage, full, toggle} = useLyricsView(!intro && visible && !!media, reducedMotion)
@@ -557,7 +558,7 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
       }}/> :
       player.canSave && editingArt === player.identity ? <ArtworkDialog player={player} close={() => editArt('')}
         online={!!config.music.onlineArt} update={update}/> :
-      media && lookup === lyrics.key && !fake ? <LyricsPicker priority={priority} song={media}
+      media && lookup === lyrics.key && !fake ? <LyricsPicker priority={priority} song={player.catalog || media}
         pick={lyrics.pick} close={() => setLookup(null)}/> : null}
     </MorphDialog>
     {media && !fake && <input hidden ref={file} type="file" accept=".lrc,.txt" aria-label="Файл с текстом"
@@ -645,7 +646,8 @@ export function Player({ config, update, dismiss }: {config: Config; update: Upd
             </div>
             {automatic && visible && !fake && !!lyrics.text && <>
               <p role="status">{duet.pending ? 'Проверяем разметку…' : duet.layout ? 'Источник партий · '+duet.layout.source :
-                duet.custom ? 'Не удалось сопоставить партии. Попробуйте другой файл.' : 'Для этой записи нет подтверждённых партий.'}</p>
+                duet.custom ? 'Не удалось сопоставить партии. Попробуйте другой файл.' : duet.detected ? 'Дуэт обнаружен, партии не размечены. '+duet.confirmed.join(' · ') :
+                duet.additional.length ? 'Дополнительный вокалист найден, партии не размечены. '+duet.additional.join(' · ') : 'Для этой записи нет подтверждённых партий.'}</p>
               <button className="duet-file" data-surface="edit" disabled={!duet.edit} onClick={()=>{
                 editorPosition.current=player.clock.read()+lyrics.offset
                 more('edit')

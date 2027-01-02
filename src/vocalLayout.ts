@@ -7,7 +7,7 @@ export type Voice = Attribution & {
   echo?:{start:number; voice:Voice}
 }
 export type Layout = {
-  rows:(Voice|null)[][]; attribution:Attribution[]; multiple:boolean; source:string; order:string[]
+  rows:(Voice|null)[][]; attribution:Attribution[]; multiple:boolean; source:string; order:string[]; conflicts?:boolean[][]
 }
 // An empty selection is an explicit "unknown". Absence means use the source.
 export type Corrections = Record<string,string[]>
@@ -73,10 +73,11 @@ export function corrected(sheet:Sheet,base:Layout|null,preferred:string[],edits:
   return present(rows,[...base?.order || [],...preferred],'Ваши правки',true)
 }
 export function hasDialogue(layout:Layout | null) {
-  return !!layout && layout.order.length>=2
+  const lead=layout?.rows.flatMap(row=>row.flatMap(v=>[v,v?.echo?.voice]).filter(v=>v && !v.backing)) || []
+  return distinct(lead.flatMap(v=>v?.performers || [])).length>=2 || lead.some(v=>v?.state==='multiple_performers')
 }
 export function usable(plan:Layout|null) {
-  return hasDialogue(plan) || !!plan?.rows.some(row=>row.some(v=>v?.backing || v?.echo?.voice.backing || v?.state==='multiple_performers'))
+  return hasDialogue(plan)
 }
 function signature(v:Voice):string {
   return JSON.stringify([v.state,v.performers.map(nameKey).sort(),!!v.backing,
@@ -88,15 +89,21 @@ function signature(v:Voice):string {
 export function combine(plans:Layout[],preferred:string[],partial=false):Layout|null {
   if (!plans.length) return null
   const sources=new Set<string>()
+  const conflicts=plans[0].rows.map(row=>row.map(()=>false))
   const rows=plans[0].rows.map((row,i)=>row.map((_,j)=>{
+    // Preserve a withheld part through later merge stages. An additional
+    // reference must not erase a known contradiction simply by arriving last.
+    if (plans.some(p=>p.conflicts?.[i]?.[j])) { conflicts[i][j]=true; return null }
     const matches=plans.filter(p=>p.rows[i][j]).sort((a,b)=>b.rows[i][j]!.score-a.rows[i][j]!.score)
     if (!matches.length) return null
     const best=matches[0].rows[i][j]!
-    if (matches.some(p=>signature(p.rows[i][j]!)!==signature(best))) return null
+    if (matches.some(p=>signature(p.rows[i][j]!)!==signature(best))) { conflicts[i][j]=true; return null }
     sources.add(matches[0].source)
     return best
   }))
-  if (!sources.size) return null
+  const withheld=conflicts.some(row=>row.some(Boolean))
+  if (!sources.size && !withheld) return null
   const result=present(rows,preferred,[...sources].join(' + '))
+  if (withheld) result.conflicts=conflicts
   return partial || usable(result) ? result : null
 }
