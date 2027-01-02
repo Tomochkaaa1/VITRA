@@ -8,7 +8,7 @@ export type Line = Part & { at: number; parts?: Part[] }
 export type Song = Metadata & { album: string; duration: number; source?: string }
 export type Sheet = { lines: Line[]; timed: boolean }
 export type RecordingInfo = Metadata & { duration: number; id?: number; reference?: string; guests?: string[] }
-export type VocalReference = {text:string; credits:string[]}
+export type VocalReference = {text:string; credits:string[]; recording?:RecordingInfo}
 export type Result = { text: string; instrumental: boolean; recording?: RecordingInfo }
 export type LyricsPriority = 'words' | 'lines'
 
@@ -200,7 +200,7 @@ export function lyricsfileLrc(raw: string, allowLines = false): string {
 }
 
 export type Recording = {
-  id?: number; trackName: string; artistName: string; duration: number; albumName?: string
+  id?: number; trackName: string; artistName: string; duration: number; albumName?: string; isrc?: string
   hasWordSync?: boolean; hasSyncedLyrics?: boolean; hasPlainLyrics?: boolean
   instrumental?: boolean; syncedLyrics?: string | null; plainLyrics?: string | null; lyricsfile?: string
 }
@@ -397,9 +397,9 @@ function queries(song: Song) {
   return {fields, free, simplified, guest, broad:fields.toString() !== broad.toString() ? broad : null}
 }
 
-// Search only metadata already associated with this recording. Lead, guest and
-// credited aliases get at most three requests; exact transcript alignment stays
-// mandatory before any candidate can supply a singer.
+// Search only metadata already associated with this recording. A collaboration
+// may be indexed by the complete credit, a guest, or an alias instead of the
+// lead alone. Keep a fixed request budget, and revalidate every detailed result.
 export async function vocalReferences(input:Song, recording:RecordingInfo, names:string[], signal:AbortSignal, verified:Contributor[] = []) {
   const recorded={...recording,artist:recording.artist || '',title:recording.title || ''}
   const trusted = [...new Map([...artistCredits(input),...artistCredits(recorded),
@@ -409,38 +409,76 @@ export async function vocalReferences(input:Song, recording:RecordingInfo, names
   const song = catalogSong({...input,artists:contributors.length ? contributors : input.artists})
   const aliases = [...labelNames(input),...labelNames(recorded),...labelNames({artist:'',title:'',artists:verified})]
   const searches = new Map<string,URLSearchParams>()
-  for (const artist of [lead(song.artist),...trusted,...aliases]) {
-    if (!artist || searches.has(nameKey(artist))) continue
-    searches.set(nameKey(artist),new URLSearchParams({track_name:song.title,artist_name:artist}))
+  const field=(artist:string)=>{
+    if (!artist) return
+    const query=new URLSearchParams({track_name:song.title,artist_name:artist})
+    searches.set(query.toString(),query)
   }
+  field(lead(song.artist))
+  if (trusted.length>1) field(trusted.join(' & '))
+  for (const artist of [...trusted,...aliases]) field(artist)
   if (!searches.size) searches.set('',queries(song).fields)
-  const references = new Map<string,VocalReference>()
+  const full=queries(song).free
+  const references = new Map<string,VocalReference>(), detailed=new Set<number>()
   const expected=new Set([...trusted,...aliases].map(nameKey))
-  let failure:unknown
-  for (const query of [...searches.values()].slice(0,3)) {
-    const data = await request('search?'+query,signal).catch(error=>{failure=error;return null})
-    if (!Array.isArray(data)) {
-      if (signal.aborted || Date.now()<waitUntil) break
-      continue
-    }
-    for (const row of rank(data.slice(0,50),song)) {
-      if (row.id===recording.id && recording.reference) continue
-      const candidate={artist:row.artistName,title:row.trackName,album:row.albumName}
-      const delta=row.duration-(recording.duration || input.duration)
-      if (recording.title && (!sameEdition(recording,candidate) ||
-        (row.duration && recording.duration && Math.abs(delta)>3 &&
-         !(spotifyWindow(input) && Math.abs(Math.abs(delta)-12)<=2 && Math.abs(row.duration-input.duration)<=15)))) continue
-      const credits=artistCredits(candidate)
-      if (expected.size && !credits.some(n=>expected.has(nameKey(n)))) continue
-      for (const text of [row.plainLyrics,row.syncedLyrics]) {
-        if (typeof text!=='string' || text.length>100000 || references.has(text)) continue
-        if (!/^(?:\s*\[\d+:[\d.,]+\])*\s*(?:\[[^\d\]]|[^\s[：:][^：:\r\n]{0,71}[：:])/m.test(text)) continue
-        if (!hasVocalTags(text,[...names,...credits,...aliases])) continue
-        references.set(text,{text,credits})
-        if (references.size===4) return [...references.values()]
-      }
+  const authoritative=isSpotifyCatalogUri(input.trackId)
+  let failure:unknown, detailCount=0
+  function acceptable(row:Recording) {
+    if (!rank([row],song).length || row.instrumental) return false
+    const candidate={artist:row.artistName,title:row.trackName,album:row.albumName,isrc:typeof row.isrc==='string' ? row.isrc : undefined}
+    if (!sameEdition(input,candidate) || (recorded.title && !sameEdition(recorded,candidate))) return false
+    if (authoritative && (!Number.isFinite(row.duration) || Math.abs(row.duration-input.duration)>3)) return false
+    const delta=row.duration-(recording.duration || input.duration)
+    if (!authoritative && recording.duration && row.duration && Math.abs(delta)>3 &&
+        !(spotifyWindow(input) && Math.abs(Math.abs(delta)-12)<=2 && Math.abs(row.duration-input.duration)<=15)) return false
+    return !expected.size || artistCredits(candidate).some(n=>expected.has(nameKey(n)))
+  }
+  function collect(row:Recording) {
+    const credits=artistCredits({artist:row.artistName,title:row.trackName,album:row.albumName})
+    for (const text of [row.plainLyrics,row.syncedLyrics,typeof row.lyricsfile==='string' ? lyricsfileLrc(row.lyricsfile,true) : '']) {
+      if (typeof text!=='string' || text.length>100000 || references.has(text)) continue
+      if (!/^(?:\s*\[\d+:[\d.,]+\])*\s*(?:\[[^\d\]]|[^\s[：:][^：:\r\n]{0,71}[：:])/m.test(text)) continue
+      if (!hasVocalTags(text,[...names,...credits,...aliases])) continue
+      const exact=authoritative ? {id:row.id,title:row.trackName,artist:row.artistName,album:row.albumName,duration:row.duration,isrc:row.isrc} : undefined
+      references.set(text,{text,credits,...(exact ? {recording:exact} : {})})
+      if (references.size===4) return
     }
   }
+  async function examine(data:unknown) {
+    if (!Array.isArray(data)) return
+    for (const row of rank(data.slice(0,50),song)) {
+      signal.throwIfAborted()
+      if (row.id===recording.id && recording.reference || !acceptable(row)) continue
+      collect(row)
+      if (references.size===4) return
+      // A metadata-only v2 row, or v1 row advertising an omitted richer
+      // representation, may hide a separate annotated transcript. Retrieve at
+      // most two exact candidate IDs across the entire search.
+      if (detailCount<2 && row.id && !detailed.has(row.id) &&
+          ((row.hasPlainLyrics && !row.plainLyrics) || (row.hasSyncedLyrics && !row.syncedLyrics) || (row.hasWordSync && !row.lyricsfile))) {
+        detailed.add(row.id);detailCount++
+        try {
+          const detail=await request('get/'+row.id,signal)
+          if (valid(detail) && detail.id===row.id && acceptable(detail)) collect(detail)
+        } catch (error) { failure=error; if (signal.aborted || Date.now()<waitUntil) throw error }
+      }
+      if (references.size===4) return
+    }
+  }
+  const queriesToTry=[...searches.values()].slice(0,4)
+  for (const query of queriesToTry) {
+    try { await examine(await request('search?'+query,signal)) }
+    catch (error) { failure=error; if (signal.aborted || Date.now()<waitUntil) break }
+    if (references.size===4) return [...references.values()]
+  }
+  // The documented v2 search can list additional word-sync IDs without
+  // downloading their text. Use one last bounded metadata lookup if v1 did
+  // not expose a tagged candidate, then fetch only validated advertised IDs.
+  if (!references.size && !signal.aborted && Date.now()>=waitUntil && detailCount<2) {
+    try { await examine(await request('v2/search?'+(trusted.length>1 ? full : queriesToTry[0]),signal)) }
+    catch (error) { failure=error }
+  }
+  signal.throwIfAborted()
   if (!references.size && failure) throw failure
   return [...references.values()]
 }

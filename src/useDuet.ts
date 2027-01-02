@@ -7,24 +7,48 @@ import {native, report, type Widget} from './model'
 import {android} from './playerPlatform'
 import {musicBrainzVocalCredits} from './musicBrainzCredits'
 import {nameKey} from './vocalMetadata'
+import {amllMatch,type AmllInfo} from './amllCandidates'
 
 // TTML is a transcript for comparison only. Ignore its timing, translations
 // and styling. Never insert nodes from the file into the application DOM.
-export function ttmlReference(xml: string) {
+export function ttmlReference(xml: string,expected?:DuetInput) {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw Error()
   const root = new DOMParser().parseFromString(xml,'application/xml')
   if (root.querySelector('parsererror') || root.documentElement.localName!=='tt') throw Error()
-  const names = new Map<string,string>()
+  const ttm='http://www.w3.org/ns/ttml#metadata', xmlns='http://www.w3.org/XML/1998/namespace'
+  if (expected) {
+    const info:AmllInfo=new Map()
+    const keys=new Set(['musicName','artists','album','spotifyId','isrc'])
+    const add=(key:string,value:string)=>{
+      if (!keys.has(key) || !value || value.length>300) return
+      const values=info.get(key) || []
+      if (values.length<32) info.set(key,[...values,value])
+    }
+    for (const meta of root.getElementsByTagNameNS('*','meta')) add(meta.getAttribute('key') || '',meta.getAttribute('value') || '')
+    if (!info.has('musicName')) for (const title of root.getElementsByTagNameNS(ttm,'title')) add('musicName',title.textContent?.trim() || '')
+    // The existing index has already selected a candidate; absent optional
+    // fields are allowed, but embedded contradictory metadata is not evidence.
+    if (!amllMatch(info,expected,false)) throw Error('AMLL recording mismatch')
+  }
+  const names = new Map<string,string>(), seen=new Set<string>()
   for (const agent of root.getElementsByTagNameNS('*','agent')) {
-    const id = agent.getAttribute('xml:id')
-    const name = agent.getElementsByTagNameNS('*','name')[0]?.textContent?.trim()
-    if (id && (!name || /^[^\r\n[\]:]{1,72}$/.test(name))) names.set(id,name || 'Голос '+(names.size+1))
+    const id = agent.getAttributeNS(xmlns,'id') || agent.getAttribute('xml:id')
+    if (!id) continue
+    if (seen.has(id)) { names.delete(id); continue }
+    seen.add(id)
+    const type=agent.getAttribute('type')?.toLowerCase()
+    // Choir/group/other are not additional solo singers. Old files with no
+    // type remain readable; person IDs without names stay anonymous voices.
+    if (type && type!=='person') continue
+    const labels=[...agent.getElementsByTagNameNS('*','name')]
+    const name=(labels.find(label=>label.getAttribute('type')==='full') || labels[0])?.textContent?.trim()
+    if (!name || /^[^\r\n[\]:]{1,72}$/.test(name)) names.set(id,name || 'Голос '+(names.size+1))
   }
   const lines: string[] = []
   for (const p of root.getElementsByTagNameNS('*','p')) {
     const voice = (node:Element) => {
-      const ids = (node.getAttribute('ttm:agent') || '').trim().split(/\s+/)
-      return ids.every(id=>names.has(id)) ? ids.map(id=>names.get(id)).join(' & ') : ''
+      const ids = (node.getAttributeNS(ttm,'agent') || node.getAttribute('ttm:agent') || '').trim().split(/\s+/)
+      return ids.every(id=>names.has(id)) ? distinct(ids.map(id=>names.get(id)!)).join(' & ') : ''
     }
     const add = (node: Element, background: boolean) => {
       const text = node.textContent?.replace(/\s+/g,' ').trim()
@@ -34,7 +58,7 @@ export function ttmlReference(xml: string) {
     }
     const bg: Element[] = []
     for (const span of [...p.getElementsByTagNameNS('*','span')]) {
-      const role = span.getAttribute('ttm:role')
+      const role = span.getAttributeNS(ttm,'role') || span.getAttribute('ttm:role')
       if (role === 'x-bg') bg.push(span)
       if (role === 'x-bg' || role === 'x-translation' || role === 'x-roman') span.remove()
     }
@@ -44,12 +68,11 @@ export function ttmlReference(xml: string) {
   }
   return lines.join('\n')
 }
-
 const day = 86400000
 function read(key:string) {
   try { return localStorage.getItem(key) || '' } catch { return '' }
 }
-async function cacheKey(value:string,prefix='duet:7:') {
+async function cacheKey(value:string,prefix='duet:8:') {
   if (!crypto.subtle) return ''
   const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))
   return prefix+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
@@ -61,7 +84,7 @@ function save(key:string, result:Layout | null, participants:string[], confirmed
     if (value.length > 180000) return
     const recent: string[] = JSON.parse(read('duet-recent') || '[]')
     const keys = [key,...recent.filter(k=>k!==key)]
-    for (const old of keys.slice(30)) if (/^duet:[1-7]:[0-9a-f]{64}$/.test(old)) localStorage.removeItem(old)
+    for (const old of keys.slice(30)) if (/^duet:[1-8]:[0-9a-f]{64}$/.test(old)) localStorage.removeItem(old)
     localStorage.setItem(key,value)
     localStorage.setItem('duet-recent',JSON.stringify(keys.slice(0,30)))
   } catch { /* Playback is independent of the cache quota. */ }
@@ -146,14 +169,14 @@ export function useDuet(player:Playback, lyrics:Lyrics, settings:Widget, visible
         }
         if (data.lookup && online && recording && !reference) {
           try {
-            const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(5500)])
+            const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(8500)])
             const references = await vocalReferences(input.song,recording,data.lookup,signal,data.verifiedCredits)
             if (active) worker?.postMessage({references})
           } catch { if (active) worker?.postMessage({references:[],failed:true}) }
           return
         }
         if (typeof data.xml==='string' && community) {
-          try { worker?.postMessage({ttml:ttmlReference(data.xml)}) }
+          try { worker?.postMessage({ttml:ttmlReference(data.xml,input)}) }
           catch { worker?.postMessage({ttml:''}) }
           return
         }

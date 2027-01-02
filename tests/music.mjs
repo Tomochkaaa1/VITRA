@@ -1131,6 +1131,47 @@ async function checkSpotifyCatalogLyrics() {
   await held.close()
   console.log('PASS stale awaited Spotify guest lyric lookup does not overwrite new source')
 }
+async function checkAlternateAnnotationSearch() {
+  const page=await surface('player',1280,800,true,'lines')
+  const raw={title:'Synthetic annotated lanterns',artist:'Alpha',album:'Fixture',duration:265.042,position:26,source:'Spotify.exe'}
+  const catalog={title:raw.title,artist:'Alpha & Beta',album:raw.album,duration:283.4,trackId:'spotify:track:'+'B'.repeat(22),artists:['Alpha','Beta'],isrc:'USABC2300001',catalogVerified:true}
+  const track={...raw,queue:{current:catalog,previous:[],next:[]}}
+  const text='[00:04]A paper kite rests\n[00:25]The quiet lamp glows\n[00:41]Silver dust falls'
+  const marked='[Vocal: Alpha]\nA paper kite rests\n[Vocal: Beta]\nThe quiet lamp glows\nSilver dust falls'
+  const wrong='[Vocal: Alpha]\nA paper kite rests\nThe quiet lamp glows\n[Vocal: Beta]\nSilver dust falls'
+  const selected={trackName:raw.title,artistName:'Alpha',albumName:raw.album,duration:277.1,id:901,syncedLyrics:text}
+  const exact={trackName:raw.title,artistName:'Alpha, Beta',albumName:raw.album,duration:283.4,id:902,isrc:catalog.isrc,plainLyrics:marked}
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Lrclib-Client'}
+  const queries=[]
+  await page.route('https://lrclib.net/**',route=>{
+    const url=new URL(route.request().url());queries.push(url)
+    const combined=(url.searchParams.get('artist_name')||'').includes('Alpha')&&(url.searchParams.get('artist_name')||'').includes('Beta')
+    const rows=url.pathname==='/api/search'&&combined?[exact,{...exact,id:903,isrc:'USABC2300002',plainLyrics:wrong}]:[selected]
+    return route.fulfill({headers,json:rows})
+  })
+  await setTrack(page,track)
+  await page.locator('.record-label strong').filter({hasText:raw.title}).waitFor()
+  await page.waitForTimeout(500)
+  assert.deepEqual(queries,[],'no annotation or lyrics request before online consent')
+  await btn(page,'Включить поиск').click()
+  const current=page.locator('.song-line.current')
+  await current.filter({hasText:'The quiet lamp glows'}).locator('[data-voice=right]').waitFor()
+  assert(queries.some(u=>u.pathname==='/api/search'&&/Alpha.*Beta/.test(u.searchParams.get('artist_name')||'')),'combined credit lookup reached marked alternate')
+  const position=page.getByRole('slider',{name:'Позиция трека'})
+  assert.equal(Number(await position.getAttribute('max')),raw.duration)
+  await setTrack(page,{...track,position:18})
+  await current.filter({hasText:'A paper kite rests'}).locator('[data-voice=left]').waitFor()
+  await setTrack(page,{...track,position:26})
+  await current.filter({hasText:'The quiet lamp glows'}).locator('[data-voice=right]').waitFor()
+  await btn(page,'Настройки плеера').click();await btn(page,'Duet Mode').click()
+  await page.getByText('Источник партий · LRCLIB').waitFor()
+  const before=queries.length
+  await btn(page,'Выключено').click();assert.equal(await page.locator('[data-voice]').count(),0)
+  await btn(page,'Автоматически').click();await current.locator('[data-voice=right]').waitFor()
+  assert.equal(queries.length,before,'confirmed roles reuse new automatic cache')
+  await page.close()
+  console.log('PASS alternate LRCLIB annotation found through combined credit, wrong ISRC ignored, selected lyric timing/seek and consent/cache preserved')
+}
 async function checkDuetDurationGap() {
   const page=await surface('player',1280,800,true,'lines')
   const track={title:'Synthetic sample',artist:'Alpha feat. Beta',album:'Fixture',duration:180,position:26}
@@ -1463,10 +1504,16 @@ async function checkCompanionSearch() {
     return key
   })
   // Keep the validated layout through an unsuccessful background refresh.
-  await p.route('https://lrclib.net/api/search?*',r=>r.fulfill({headers,body:'unavailable'}))
+  // The new bounded search attempts v1 and one v2 metadata lookup before giving up.
+  const refresh=[]
+  await p.route(/^https:\/\/lrclib\.net\/api\/(?:v2\/)?search\?/,r=>{
+    refresh.push(new URL(r.request().url()).pathname)
+    return r.fulfill({headers,body:'unavailable'})
+  })
   await btn(p,'Автоматически').click()
   await p.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).until>Date.now(),expired)
   await p.locator('.current [data-voice=center]').waitFor()
+  assert.deepEqual(refresh,['/api/search','/api/v2/search'])
   assert.equal(log.length,2)
   await p.close()
   console.log('PASS Spotify crossfade, alternate edition, word sync, role cache and failed refresh')
@@ -2323,7 +2370,9 @@ async function artworkScenarios() {
   console.log('PASS IndexedDB cache migration, expiry, manual preservation, offline cached cover and last access')
 }
 
-if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
+if(process.env.VITRA_DUET_ANNOTATION_ONLY) {
+  try { await checkAlternateAnnotationSearch(); assert.deepEqual(errors,[]) } finally { await browser.close() }
+} else if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
   try { await checkSpotifyCatalogLyrics(); assert.deepEqual(errors,[]) } finally { await browser.close() }
 } else if(process.env.VITRA_DUET_CONFLICT_ONLY) {
   try { await checkDuetStaleConflict(); assert.deepEqual(errors,[]) } finally { await browser.close() }
@@ -2332,7 +2381,7 @@ if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
 } else if(process.env.VITRA_DUET_DIAG_ONLY) {
   try { await checkDuetDurationGap(); assert.deepEqual(errors,[]) } finally { await browser.close() }
 } else if(process.env.VITRA_DUET_ONLY) {
-  try { await checkSpotifyCatalogLyrics(); await checkMusicBrainzDuet(); await checkDuetStaleConflict(); await checkDuetDurationGap(); await checkDuet(); await checkDuetEditor(); await checkUnmarkedEditor(); await checkSpotifyDuet(); await checkDuetNetwork(); await checkCompanionSearch(); await checkSingleCredit(); assert.deepEqual(errors,[]) } finally { await browser.close() }
+  try { await checkAlternateAnnotationSearch(); await checkSpotifyCatalogLyrics(); await checkMusicBrainzDuet(); await checkDuetStaleConflict(); await checkDuetDurationGap(); await checkDuet(); await checkDuetEditor(); await checkUnmarkedEditor(); await checkSpotifyDuet(); await checkDuetNetwork(); await checkCompanionSearch(); await checkSingleCredit(); assert.deepEqual(errors,[]) } finally { await browser.close() }
 } else if(process.env.VITRA_QUEUE_HISTORY_MORPH_ONLY) {
   try { await checkChangingHistoryMorph(); assert.deepEqual(errors,[]) } finally { await browser.close() }
 } else if(process.env.VITRA_EMPTY_QUEUE_ONLY) {
@@ -2356,6 +2405,7 @@ if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
   await checkChangingHistoryMorph()
   await checkTrackSelection()
   await checkPlaylistArtwork()
+  await checkAlternateAnnotationSearch()
   await checkSpotifyCatalogLyrics()
   await checkMusicBrainzDuet()
   await checkDuetStaleConflict()

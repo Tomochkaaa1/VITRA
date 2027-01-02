@@ -1,7 +1,8 @@
 import { artistNames, hasDialogue, candidate, type DuetInput, type Layout } from './duet'
 import {combine, distinct} from './vocalLayout'
-import {nameKey, sameEdition, type Contributor} from './vocalMetadata'
-import { artistCredits, normalizeSong, type VocalReference } from './lyrics'
+import type {Contributor} from './vocalMetadata'
+import {selectAmllCandidates} from './amllCandidates'
+import { artistCredits, type RecordingInfo, type VocalReference } from './lyrics'
 
 // The optional catalogue is searched locally. Only a public file ID is sent
 // to GitHub. Keep one dated copy, not a separate index per track.
@@ -42,57 +43,28 @@ async function catalogue() {
   await cache?.put(index,new Response(data,{headers:{saved:String(Date.now())}})).catch(()=>{})
   return data
 }
-const clean = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
+// Existing opt-in AMLL workflow: metadata-only selection from its established
+// index. Exact recording IDs/ISRC outrank aliases and name-only matches.
 async function communityFiles(input: DuetInput) {
-  const artists = artistNames(input.song,input.recording,input.verifiedCredits)
-  const files = new Map<string,number>()
-  if (!artists.size) return []
-  const title = clean(normalizeSong(input.song).title)
-  const primary = artists.keys().next().value
-  if (!primary || !title) return []
-  const entries = (await catalogue()).split('\n')
-  for (let i=entries.length-1;i>=0;i--) {
-    const row = entries[i]
-    if (!row || !clean(row).includes(title)) continue
-    try {
-      const {metadata,rawLyricFile} = JSON.parse(row)
-      const info = new Map<string,string[]>(metadata)
-      const name = info.get('musicName')?.find(s=>clean(normalizeSong({title:s,artist:'',album:'',duration:0}).title)===title)
-      if (!name) continue
-      const album=info.get('album')?.[0]
-      if (!sameEdition(input.song,{artist:'',title:name,album,isrc:info.get('isrc')?.[0]})) continue
-      const spotify=info.get('spotifyId')
-      if (input.song.trackId && /spotify/i.test(input.song.source || '') && spotify?.length &&
-          !spotify.includes(input.song.trackId.replace(/^spotify:track:/,''))) continue
-      const names=new Set(artistCredits({artist:'',artists:info.get('artists'),title:name}).map(nameKey))
-      // Even if both catalogues list just one artist, the TTML can contain
-      // multiple agents. Only the aligned transcript establishes their roles.
-      if (!names.has(primary)) continue
-      if (![...artists.keys()].every(id=>names.has(id)) && ![...names].every(id=>artists.has(id))) continue
-      // Newer submissions use mixed-case IDs and sometimes credit several
-      // uploaders. Still allow only a single safe filename under raw-lyrics.
-      if (typeof rawLyricFile==='string' && /^\d{1,16}-[\w,-]{1,100}-[\w-]{8}\.ttml$/.test(rawLyricFile))
-        files.set(rawLyricFile,Math.abs(names.size-artists.size))
-    } catch { /* Skip malformed catalogue rows. */ }
-  }
-  return [...files].sort((a,b)=>a[1]-b[1]).slice(0,3).map(([id])=>id)
+  const candidates=selectAmllCandidates(await catalogue(),input)
+  exactFiles=new Set(candidates.filter(candidate=>candidate.exact).map(candidate=>candidate.file))
+  return candidates.map(candidate=>candidate.file)
 }
-
 // A worker lives for one song. It can ask the main thread for a queued
 // LRCLIB request or an inert XML parse, and is terminated on track changes.
 type Message = {input:DuetInput; community:boolean; online:boolean; metadataOnline:boolean} |
   {contributors:Contributor[]; failed?:boolean} | {references:VocalReference[]; failed?:boolean} | {ttml:string}
 let input:DuetInput, community=false, online=false, failed=false, result:Layout | null=null
-let files:string[] | undefined
+let files:string[] | undefined, exactFiles=new Set<string>(), currentAmllExact=false
 const plans:Layout[]=[]
 let names:string[]=[]
 function add(next:Layout|null) {
   if (next) plans.push(next)
   result=combine(plans,names)
 }
-function consider(reference:string,source:string,referenceCredits?:string[]) {
+function consider(reference:string,source:string,referenceCredits?:string[],referenceRecording?:RecordingInfo) {
   if (!reference) return
-  try { add(candidate({...input,reference,source,referenceCredits})) }
+  try { add(candidate({...input,reference,source,referenceCredits,referenceRecording})) }
   catch { failed=true }
 }
 function complete() {
@@ -140,11 +112,12 @@ self.onmessage = async ({data}:{data:Message}) => {
       if (requestReferences()) return
     } else if ('references' in data) {
       failed ||= !!data.failed
-      for (const {text,credits} of data.references) consider(text,'LRCLIB',credits)
-    } else consider(data.ttml,'AMLL')
-    if (!complete() && community) {
+      for (const {text,credits,recording} of data.references) consider(text,'LRCLIB',credits,recording)
+    } else consider(data.ttml,'AMLL',undefined,currentAmllExact && input.song.duration>0 ? input.song : undefined)
+    if (community && (!complete() || !!files?.[0] && exactFiles.has(files[0]))) {
       files ??= await communityFiles(input)
-      while (files.length) {
+      while (files.length && (!complete() || exactFiles.has(files[0]))) {
+        currentAmllExact=exactFiles.has(files[0])
         try {
           const xml = await download(base+'raw-lyrics/'+files.shift(),512000)
           self.postMessage({xml})

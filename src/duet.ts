@@ -8,7 +8,7 @@ export {align} from './vocalAlignment.ts'
 export {hasDialogue, type Voice, type Layout} from './vocalLayout.ts'
 
 export type DuetInput = {
-  song:Song; sheet:Sheet; recording?:RecordingInfo; reference?:string; source?:string; referenceCredits?:string[]; verifiedCredits?:Contributor[]
+  song:Song; sheet:Sheet; recording?:RecordingInfo; reference?:string; source?:string; referenceCredits?:string[]; referenceRecording?:RecordingInfo; verifiedCredits?:Contributor[]
 }
 const backingTag = /^(?:back|bg|бэк)/i
 
@@ -148,7 +148,7 @@ function reviewed({song, sheet, recording}: DuetInput, artists: Map<string,strin
 // vocalist alone must not activate dialogue mode.
 export function candidate(input:DuetInput):Layout|null {
   const {song,sheet,recording,reference}=input
-  const strictQuality=identity(input)
+  const strictQuality=identity(input.referenceRecording ? {...input,recording:input.referenceRecording} : input)
   const directQuality=identity(input,false)
   if (!directQuality) return null
   // Credits discover participants. Only an explicit line annotation can place one.
