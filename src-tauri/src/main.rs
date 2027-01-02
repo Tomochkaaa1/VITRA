@@ -46,7 +46,7 @@ fn gallery(app: &AppHandle) -> Result<()> {
         .min_inner_size(720., 520.)
         .center()
         .decorations(false)
-        .background_color(tauri::window::Color(17, 17, 23, 255))
+        .background_color(tauri::window::Color(17, 18, 19, 255))
         .build()
         .map_err(err)?;
     Ok(())
@@ -176,7 +176,7 @@ async fn change(app: AppHandle, window: WebviewWindow, id: String, changes: Valu
         &mut next[&id]
     };
     for (key, value) in fields {
-        if id == "general" && !matches!(key.as_str(), "locked" | "wall") {
+        if id == "general" && key != "locked" {
             return Err("Неверная настройка".into());
         }
         if target.get(key).is_none() {

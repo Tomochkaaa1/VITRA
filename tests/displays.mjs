@@ -21,6 +21,7 @@ try {
   await page.addInitScript((screens) => {
     window.isTauri = true
     const callbacks = [], events = {}
+    window.changeWallpaper = () => callbacks[events['wallpaper-changed']]({ payload: null })
     window.screensChanged = (payload) => callbacks[events['displays-changed']]({ payload })
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
     window.__TAURI_INTERNALS__ = {
@@ -28,10 +29,16 @@ try {
       transformCallback: (fn) => callbacks.push(fn) - 1,
       async invoke(method, args) {
         if (method === 'plugin:event|listen') return events[args.event] = args.handler
-        if (method === 'wallpaper') return (await fetch('/alps.png')).arrayBuffer()
+        if (method === 'wallpaper') {
+          if (window.noWallpaper) throw Error('Нет локальных обоев')
+          const canvas = new OffscreenCanvas(2, 2)
+          canvas.getContext('2d').fillRect(0, 0, 2, 2)
+          return (await canvas.convertToBlob()).arrayBuffer()
+        }
         if (method === 'load') {
           window.cfg = JSON.parse(localStorage.getItem('cfg')) ?? args.defaults
           window.cfg.music.enabled = false
+          window.cfg.wall = 1 // Saved before the preview used Windows wallpaper automatically.
           return structuredClone({ ...window.cfg, displays: screens })
         }
         if (method === 'change') {
@@ -56,7 +63,27 @@ try {
   }
   const clock = () => page.evaluate(() => window.cfg.clock)
   await page.goto('http://tauri.localhost/')
+  const background = () => page.locator('.scenery').first().evaluate((el) => el.style.backgroundImage)
+  await page.waitForSelector('.preview .scenery[style*="blob:"]')
+  const first = await background()
+  await page.evaluate(() => window.changeWallpaper())
+  await page.waitForFunction((old) => document.querySelector('.scenery').style.backgroundImage !== old, first)
+  const second = await background()
+  assert.match(second, /blob:/)
   await open()
+  assert.equal(await background(), second)
+  await page.evaluate(() => {
+    window.noWallpaper = true
+    window.changeWallpaper()
+  })
+  await page.waitForFunction(() => !document.querySelector('.scenery').style.backgroundImage)
+  assert.equal(await page.locator('.monitor').evaluateAll((items) =>
+    items.some((el) => getComputedStyle(el).backgroundImage.includes('url('))), false)
+  await page.evaluate(() => {
+    window.noWallpaper = false
+    window.changeWallpaper()
+  })
+  await page.waitForSelector('.monitor[style*="blob:"]')
   assert.equal(await picker.inputValue(), 'main')
   await page.mouse.move(...await center(pin))
   await page.mouse.down()
@@ -82,6 +109,7 @@ try {
   await page.evaluate((s) => window.screensChanged(s), displays.slice(0, 1))
   await page.waitForSelector('.monitor-number', { state: 'detached' })
   assert.equal(await picker.inputValue(), '')
+  await page.getByText('Размер и позиция', { exact: true }).click()
   assert.equal(await page.getByLabel('Слева', { exact: true }).inputValue(), '750')
   await page.evaluate((s) => window.screensChanged(s), displays)
   await screen(2).waitFor()
@@ -101,7 +129,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.grab), [0.5, 0.5])
   assert.equal((await clock()).x, 760)
   assert.deepEqual(errors, [])
-  console.log('PASS mixed DPI, map and desktop drag, selection, restart, centering, lock, hotplug, reset')
+  console.log('PASS wallpaper refresh and fallback, mixed DPI, map and desktop drag, selection, restart, centering, lock, hotplug, reset')
 } finally {
   await browser.close()
 }

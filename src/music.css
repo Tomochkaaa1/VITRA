@@ -1,15 +1,20 @@
-/* Desktop widget */
-.music-options { margin: var(--space) -10px 0 0; padding-right: 10px }
+/* Gallery */
+.music-options { margin-top: var(--space) }
 .music-options .row { flex-wrap: wrap; gap: 12px; padding-bottom: var(--space); border-bottom: 1px solid var(--line) }
 .music-options .row > div { flex: 1 1 220px }
 .music-options h2 { font-size: 17px; font-weight: 600; letter-spacing: normal }
-.music-options .pill { background: #b598ff20; color: #d3bfff }
 .music-options p { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--soft); text-wrap: pretty }
 .music-options .toggle { margin-top: var(--space); font-weight: 600 }
-@media (min-width: 700px) and (max-height: 580px) {
-  .music-options { --space: 8px; max-height: none }
+@media (min-width: 700px) and (max-height: 610px) {
+  .music-options { --space: 8px }
+  .music-options .row { gap: 6px }
+  .music-options .row > div { flex-basis: auto }
+  .music-options .row h2 { font-size: 14px }
+  .music-options .row p, .music-options .row svg { display: none }
+  .music-options .row .pill { font-size: 13px; padding: 6px 10px; min-height: 34px }
   .music-options p { margin-top: 2px; line-height: 1.35 }
 }
+/* Desktop widget */
 .floating-music { cursor: pointer }
 .floating-music .resize { right: 3%; bottom: 6%; width: 17px; height: 17px }
 .mini-player, .mini-backdrop, .mini-rim { --mini-radius:min(10cqw,20cqh) }
@@ -157,11 +162,6 @@ body.transparent:has(.floating), body.transparent:has(.floating) #root { height:
   .mini-progress input { bottom:max(-2cqh,-10px); height:min(10cqh,26px) }
   .transport.compact { --button:min(16cqw,15cqh) }
   .mini-invite { margin-top:4cqh; justify-content:center }
-}
-@media(min-width:751px) and (max-width:890px) {
-  .types {gap:4px}
-  .types button {padding:0 8px; gap:5px}
-  .toolbar .toggle > div {gap:8px}
 }
 
 /* Now playing */

@@ -56,7 +56,7 @@ export type Display = {
   x: number; y: number; width: number; height: number
   left: number; top: number; right: number; bottom: number
 }
-export type Config = Record<Id, Widget> & { locked: boolean; wall: number; displays: Display[] }
+export type Config = Record<Id, Widget> & { locked: boolean; displays: Display[] }
 const systemFonts = ['Segoe UI', 'Arial', 'Georgia', 'Consolas']
 const fonts = ['Manrope', ...systemFonts]
 const playerFonts = ['Rubik', 'Manrope Variable', ...systemFonts]
@@ -101,7 +101,6 @@ export const defaults = (id: Id): Widget => ({
 })
 export const initial: Omit<Config, 'displays'> = {
   locked: false,
-  wall: 0,
   clock: defaults('clock'),
   memory: defaults('memory'),
   network: defaults('network'),
@@ -153,7 +152,7 @@ export async function connect() {
   if (!config.music.font || config.music.font === 'Manrope') config.music.font = playerFonts[0]
   return config
 }
-export type Patch = { id: Id | 'general'; changes: Partial<Widget> & { locked?: boolean; wall?: number } }
+export type Patch = { id: Id | 'general'; changes: Partial<Widget> & { locked?: boolean } }
 function merge(c: Config, p: Patch) {
   return p.id === 'general' ? { ...c, ...p.changes } : { ...c, [p.id]: { ...c[p.id], ...p.changes } }
 }

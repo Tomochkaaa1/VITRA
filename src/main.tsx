@@ -1,9 +1,8 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
-  LayoutGrid,
   AlignCenterVertical,
   Scan,
   Monitor,
@@ -13,11 +12,8 @@ import {
   Music2,
   Wifi,
   StickyNote,
-  Image as ImageIcon,
-  Check,
   Expand,
   Shrink,
-  ChevronDown,
   Lock,
   Unlock,
   Minus,
@@ -46,7 +42,7 @@ import {
   type Widget,
 } from './model'
 import { Clock, Floating, useWallpaper, WidgetView } from './Widgets'
-import { Editor, Inspector, Toggle } from './Controls'
+import { AppControls, Editor, Inspector, Toggle } from './Controls'
 import { Player, MusicOptions } from './Music'
 import '@fontsource-variable/manrope/index.css'
 
@@ -56,26 +52,48 @@ import './music.css'
 import './liquid-glass.css'
 
 const icons = { clock: Clock3, memory: MemoryStick, network: Wifi, notes: StickyNote, music: Music2 }
-const tabs = ['Галерея', 'Рабочий стол', 'Настройки']
-const panels = [LayoutGrid, Monitor, Settings]
-const backgrounds = ['Альпы', 'Сумерки', 'Графит', ...(native ? ['Обои Windows'] : [])]
-function Header({ page, select }: { page: number; select: (n: number) => void }) {
-  const windowHandle = native ? getCurrentWindow() : null
+type Page = Id | 'desktop' | 'settings'
+function Navigation({ page, select, config }: { page: Page; select: (page: Page) => void; config: Config }) {
   return (
-    <header data-tauri-drag-region>
+    <nav className="sidebar" aria-label="Разделы">
       <div className="brand" data-tauri-drag-region>
         <img draggable="false" alt="" src="/vitra.svg" />
         VITRA
       </div>
-      <nav>
-        {panels.map((Icon, i) => (
-          <button key={i} aria-pressed={i === page} onClick={() => select(i)}>
-            <Icon />
-            {tabs[i]}
-          </button>
-        ))}
-      </nav>
-      {windowHandle ? (
+      <div className="widget-links">
+        <h2>Виджеты</h2>
+        {ids.map((id) => {
+          const Icon = icons[id]
+          return (
+            <button
+              key={id}
+              onClick={() => select(id)}
+              aria-pressed={page === id}
+              aria-description={config[id].enabled ? 'На рабочем столе' : 'Скрыт'}
+            >
+              <Icon />
+              {names[id]}
+              {config[id].enabled && <span className="visible-dot" aria-hidden="true" title="На рабочем столе" />}
+            </button>
+          )
+        })}
+      </div>
+      <div className="page-links">
+        <button aria-pressed={page === 'desktop'} onClick={() => select('desktop')}>
+          <Monitor />Рабочий стол
+        </button>
+        <button aria-pressed={page === 'settings'} onClick={() => select('settings')}>
+          <Settings />Настройки
+        </button>
+      </div>
+    </nav>
+  )
+}
+function WindowControls() {
+  const windowHandle = native ? getCurrentWindow() : null
+  return (
+    <header data-tauri-drag-region>
+      {windowHandle && (
         <div className="system">
           <button aria-label="Свернуть" onClick={() => windowHandle.minimize()}>
             <Minus />
@@ -93,51 +111,24 @@ function Header({ page, select }: { page: number; select: (n: number) => void })
             <X />
           </button>
         </div>
-      ) : (
-        <div />
       )}
     </header>
   )
 }
-function Background({
-  wall,
-  children,
-  className = '',
-}: {
-  wall: number
-  children: ReactNode
-  className?: string
-}) {
-  const src = useWallpaper(wall === 3)
-  return (
-    <div
-      className={'scenery wall' + wall + ' ' + className}
-      style={wall === 3 && src ? { backgroundImage: 'url(' + src + ')' } : {}}
-    >
-      {children}
-    </div>
-  )
-}
-function Preview({ id, p, wall, update }: { id: Id; p: Widget; wall: number; update: Update }) {
+function Preview({ id, p, wallpaper }: { id: Id; p: Widget; wallpaper: string }) {
   const [big, expand] = useState(false)
-  const [open, menu] = useState(false)
-  const button = useRef<HTMLButtonElement>(null)
   const full = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    function key(e: KeyboardEvent) {
+    if (!big) return
+    const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (open) {
-          menu(false)
-          button.current?.focus()
-        } else if (big) {
-          expand(false)
-          full.current?.focus()
-        }
+        expand(false)
+        full.current?.focus()
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [open, big])
+  }, [big])
   const base = defaults(id)
   const factor = Math.sqrt(p.w / base.w)
   const ratio = p.w / p.h
@@ -152,38 +143,9 @@ function Preview({ id, p, wall, update }: { id: Id; p: Widget; wall: number; upd
   } as CSSProperties
   return (
     <div className={'preview' + (big ? ' full' : '')}>
-      <Background wall={wall}>
+      <div className="scenery" style={{ backgroundImage: wallpaper ? 'url(' + wallpaper + ')' : undefined }}>
         <div className="framing" style={style}>
-          <WidgetView key={wall + id} id={id} p={p} preview />
-        </div>
-        <div
-          className="background"
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) menu(false)
-          }}
-        >
-          <button ref={button} className="over" aria-expanded={open} onClick={() => menu(!open)}>
-            <ImageIcon size={17} />
-            Фон
-            <ChevronDown size={14} />
-          </button>
-          {open && (
-            <div className="popup">
-              {backgrounds.map((name, i) => (
-                <button
-                  key={i}
-                  onClick={() => {
-                    update('general', { wall: i })
-                    menu(false)
-                    button.current?.focus()
-                  }}
-                >
-                  {name}
-                  {i === wall && <Check size={16} />}
-                </button>
-              ))}
-            </div>
-          )}
+          <WidgetView key={id + wallpaper} id={id} p={p} preview />
         </div>
         <button
           ref={full}
@@ -193,18 +155,18 @@ function Preview({ id, p, wall, update }: { id: Id; p: Widget; wall: number; upd
         >
           {big ? <Shrink /> : <Expand />}
         </button>
-      </Background>
+      </div>
     </div>
   )
 }
 function Gallery({
   id,
-  select,
+  wallpaper,
   config,
   update,
 }: {
   id: Id
-  select: (id: Id) => void
+  wallpaper: string
   config: Config
   update: Update
 }) {
@@ -213,22 +175,12 @@ function Gallery({
   return (
     <main className="gallery">
       <div className="toolbar row">
-        <div className="types">
-          {ids.map((k) => {
-            const Icon = icons[k]
-            return (
-              <button key={k} onClick={() => select(k)} aria-pressed={id === k}>
-                <Icon />
-                {names[k]}
-              </button>
-            )
-          })}
-        </div>
+        <h1>{names[id]}</h1>
         <Toggle label="На рабочем столе" on={p.enabled} change={(enabled) => edit({ enabled })} />
       </div>
       <div className="workspace">
         <section className="showcase">
-          <Preview id={id} p={p} wall={config.wall} update={update} />
+          <Preview id={id} p={p} wallpaper={wallpaper} />
           {id === 'clock' ? (
             <>
               <h2>Стиль часов</h2>
@@ -240,7 +192,7 @@ function Gallery({
                     aria-pressed={p.face === face}
                     onClick={() => edit(chooseFace(p, face, config.locked))}
                   >
-                    <div className={'sample sample-' + face}>
+                    <div className="sample">
                       <Clock mini p={{ ...p, face }} />
                     </div>
                     {face}
@@ -265,7 +217,7 @@ function Gallery({
             <div className="clock-settings">
               <Toggle label="График за минуту" on={p.graph} change={(graph) => edit({ graph })} />
               <span>
-                {id === 'memory' ? 'Физическая память' : 'Загрузка и отдача по физическим адаптерам'}
+                {id === 'memory' ? 'Использование оперативной памяти' : 'Скорость загрузки и отправки данных'}
               </span>
             </div>
           )}
@@ -275,15 +227,19 @@ function Gallery({
     </main>
   )
 }
-function Desktop({ config, update }: { config: Config; update: Update }) {
-  const [id, select] = useState<Id>(() => ids.find((i) => config[i].enabled) || 'clock')
+function Desktop({ config, update, wallpaper, id, select }: {
+  config: Config
+  update: Update
+  wallpaper: string
+  id: Id
+  select: (id: Id) => void
+}) {
   const p = config[id]
   const locked = config.locked
   const grab = useRef({ x: 0, y: 0, w: 0, h: 0 })
   const displays = config.displays
   const screen = displayFor(displays, p.monitor)
   const offline = p.monitor && p.monitor !== screen.id
-  const wallpaper = useWallpaper(native)
   const left = Math.min(...displays.map((d) => d.x))
   const top = Math.min(...displays.map((d) => d.y))
   const w = Math.max(...displays.map((d) => d.x + d.width)) - left
@@ -312,7 +268,7 @@ function Desktop({ config, update }: { config: Config; update: Update }) {
             {displays.map((d) => (
               <div
                 key={d.id}
-                className={'scenery monitor wall' + (native ? 3 : config.wall)}
+                className="scenery monitor"
                 data-selected={screen === d}
                 style={{
                   ...position(d.x, d.y, d.width, d.height),
@@ -375,41 +331,39 @@ function Desktop({ config, update }: { config: Config; update: Update }) {
               })}
           </div>
           <p>
-            {locked
-              ? 'Размеры и позиции зафиксированы.'
-              : displays.length > 1
-                ? p.centerX
-                  ? 'Перетащите виджет на другой экран. Он останется по центру выбранного экрана.'
-                  : 'Перетащите виджет на другой экран здесь или на рабочем столе Windows.'
-              : p.centerX
-                ? 'Центр закреплён. Перетаскивайте виджет вверх и вниз или используйте клавиши ↑ и ↓.'
-                : 'Перетащите виджет здесь или на рабочем столе Windows. Чтобы изменить размер, потяните за правый нижний угол.'}
+            {!ids.some((i) => config[i].enabled)
+              ? 'Включите виджет в списке, чтобы разместить его на рабочем столе.'
+              : locked
+                ? 'Расположение и размеры виджетов заблокированы.'
+                : p.centerX
+                  ? 'Виджет закреплён по центру. Перемещайте его вверх и вниз мышью или стрелками.'
+                  : 'Перетащите виджет мышью или выберите его и двигайте стрелками.'}
           </p>
         </div>
         <aside className="inspector">
           <h2>Виджеты</h2>
-          <div className="group widget-list">
-            {ids.map((i) => (
-              <Toggle
-                key={i}
-                label={names[i]}
-                on={config[i].enabled}
-                change={(enabled) => {
-                  select(i)
-                  update(i, { enabled })
-                }}
-              />
-            ))}
+          <div className="widget-list">
+            {ids.map((i) => {
+              const Icon = icons[i]
+              return (
+                <div key={i} className="widget-row" data-selected={id === i}>
+                  <button aria-pressed={id === i} onClick={() => select(i)}>
+                    <Icon />{names[i]}
+                  </button>
+                  <Toggle
+                    label={names[i]}
+                    on={config[i].enabled}
+                    change={(enabled) => {
+                      select(i)
+                      update(i, { enabled })
+                    }}
+                  />
+                </div>
+              )
+            })}
           </div>
           <div className="group">
-            <h2>Расположение</h2>
-            <select aria-label="Виджет" value={id} onChange={(e) => select(e.target.value as Id)}>
-              {ids.map((i) => (
-                <option key={i} value={i}>
-                  {names[i]}
-                </option>
-              ))}
-            </select>
+            <h2>{names[id]}</h2>
             {(displays.length > 1 || offline) && (
               <label className="monitor-picker">
                 Экран
@@ -452,34 +406,37 @@ function Desktop({ config, update }: { config: Config; update: Update }) {
               disabled={locked}
               change={(centerX) => update(id, { centerX })}
             />
-            <div className="geometry">
-              {(['x', 'y', 'w', 'h'] as const).map((field, i) => (
-                <label className="row" key={field}>
-                  {['Слева', 'Сверху', 'Ширина', 'Высота'][i]}
-                  <input
-                    key={p[field]}
-                    type="number"
-                    disabled={locked || (field === 'x' && p.centerX)}
-                    defaultValue={p[field]}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') e.currentTarget.blur()
-                    }}
-                    onBlur={(e) => {
-                      const rect = fit({ ...p, [field]: Number(e.target.value) }, screen)
-                      e.target.value = String(rect[field])
-                      update(id, rect)
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-            <button
-              className="pill"
-              disabled={locked}
-              onClick={() => update(id, { ...fit(defaults(id), displays[0]), monitor: displays[0].id, centerX: false })}
-            >
-              Вернуть на исходное место
-            </button>
+            <details className="placement">
+              <summary>Размер и позиция</summary>
+              <div className="geometry">
+                {(['x', 'y', 'w', 'h'] as const).map((field, i) => (
+                  <label className="row" key={field}>
+                    {['Слева', 'Сверху', 'Ширина', 'Высота'][i]}
+                    <input
+                      key={p[field]}
+                      type="number"
+                      disabled={locked || (field === 'x' && p.centerX)}
+                      defaultValue={p[field]}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur()
+                      }}
+                      onBlur={(e) => {
+                        const rect = fit({ ...p, [field]: Number(e.target.value) }, screen)
+                        e.target.value = String(rect[field])
+                        update(id, rect)
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <button
+                className="pill"
+                disabled={locked}
+                onClick={() => update(id, { ...fit(defaults(id), displays[0]), monitor: displays[0].id, centerX: false })}
+              >
+                Вернуть на исходное место
+              </button>
+            </details>
           </div>
         </aside>
       </div>
@@ -519,11 +476,11 @@ function SettingsView() {
         />
         <p>
           {native
-            ? 'После закрытия окна виджеты останутся на рабочем столе. Чтобы вернуться к настройкам, нажмите значок VITRA в трее.'
+            ? 'При закрытии окна виджеты остаются на рабочем столе. Чтобы открыть VITRA снова, нажмите значок в трее.'
             : 'В браузере работает только предпросмотр. Системные функции доступны в приложении Windows.'}
         </p>
         <div className="group">
-          <h2>Заметки Markdown</h2>
+          <h2>Папка заметок</h2>
           <p>{native ? dir : 'В браузере заметки хранятся локально.'}</p>
           {native && (
             <button className="pill" onClick={() => invoke('open_folder').catch(report)}>
@@ -534,7 +491,7 @@ function SettingsView() {
         </div>
         <div className="group">
           <div className="row">
-            VITRA 0.2.52
+            VITRA 0.2.53
             {native && (
               <button
                 className="pill"
@@ -555,27 +512,42 @@ function SettingsView() {
 }
 function App({ start }: { start: Config }) {
   const state = useConfig(start)
-  const [page, select] = useState(0)
   const [id, choose] = useState<Id>(native && start.music.enabled ? 'music' : 'clock')
+  const [section, setSection] = useState<'gallery' | 'desktop' | 'settings'>('gallery')
+  function navigate(next: Page) {
+    if (next === 'desktop' || next === 'settings') {
+      if (next === 'desktop' && !state.config[id].enabled) {
+        choose(ids.find((i) => state.config[i].enabled) ?? id)
+      }
+      setSection(next)
+    } else {
+      choose(next)
+      setSection('gallery')
+    }
+  }
   const [showPlayer, setPlayer] = useState(location.hash === '#player')
   useEffect(() => {
     const show = () => setPlayer(true)
     window.addEventListener('show-player', show)
     return () => window.removeEventListener('show-player', show)
   }, [])
+  const wallpaper = useWallpaper(native && !widgetId && !showPlayer && section !== 'settings')
   if (showPlayer) return <Player {...state} dismiss={() => setPlayer(false)} />
   if (widgetId) return <Floating id={widgetId} {...state} />
   return (
-    <div className="app">
-      <Header page={page} select={select} />
-      {page === 0 ? (
-        <Gallery id={id} select={choose} {...state} />
-      ) : page === 1 ? (
-        <Desktop {...state} />
-      ) : (
-        <SettingsView />
-      )}
-    </div>
+    <AppControls value>
+      <div className="app">
+        <Navigation config={state.config} page={section === 'gallery' ? id : section} select={navigate} />
+        <WindowControls />
+        {section === 'settings' ? (
+          <SettingsView />
+        ) : section === 'desktop' ? (
+          <Desktop id={id} select={choose} wallpaper={wallpaper} {...state} />
+        ) : (
+          <Gallery id={id} wallpaper={wallpaper} {...state} />
+        )}
+      </div>
+    </AppControls>
   )
 }
 if (widgetId) document.body.classList.add('transparent')

@@ -201,9 +201,9 @@ export function MusicOptions({p, update}: { p: Widget; update: Update }) {
     </div>
     <Toggle label="Искать текст в LRCLIB" on={!!p.onlineLyrics}
       change={onlineLyrics => update('music', {onlineLyrics})}/>
-    <p>В LRCLIB передаются название трека и имя исполнителя. Файлы LRC и TXT можно открыть в меню плеера.</p>
+    <p>Для поиска текста VITRA отправляет в LRCLIB название трека и имя исполнителя.</p>
     <Toggle label="Крупные обложки из сети" on={!!p.onlineArt} change={onlineArt => update('music', {onlineArt})}/>
-    <p>Для обложек плеера и плейлиста VITRA ищет треки по названию и исполнителю в iTunes и Deezer. Миниатюры Spotify может передать сам сервис.</p>
+    <p>VITRA ищет обложки в iTunes и Deezer по названию трека и имени исполнителя.</p>
   </section>
 }
 

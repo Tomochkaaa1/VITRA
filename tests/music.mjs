@@ -899,8 +899,8 @@ async function checkPlaylistArtwork() {
   await p.waitForFunction(()=>performance.getEntriesByType('resource').filter(r=>r.name.startsWith('https://i.scdn.co/')).length>=17)
   assert.deepEqual(images(),songs.slice(1).filter(s=>s!==songs[9]).map(s=>s.image))
   await setTrack(p,{title:'Маяк',queue:{previous:[],next:[{title:'На краю лета',artist:'VITRA',duration:108}]}})
-  await list.getByText('На краю лета').waitFor()
-  await list.locator('li').nth(3).locator('img').waitFor()
+  const nextRow = list.locator('li').filter({ has: p.getByText('На краю лета', { exact: true }) })
+  await nextRow.locator('img').waitFor()
   assert(artRequests.some(url=>url.pathname.endsWith('/100x100bb.jpg')))
   await p.close()
   artRequests.length=0
@@ -2158,6 +2158,7 @@ async function artworkScenarios() {
     return Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3))
   })
 
+  appleUnavailable=false
   artColor=deezerColor='#ffffff'
   catalogDuration=96
   artRequests.length=0
@@ -2416,7 +2417,7 @@ if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
     if(process.env.VITRA_PREVIEWS)await setup.screenshot({path:'.tools/idle-'+width+'.png'})
   }
   const chooser=btn(setup,'Выберите стриминговый сервис')
-  const launch=btn(setup,'Включить стриминговый сервис')
+  const launchService=btn(setup,'Включить стриминговый сервис')
   await changeFont(setup,'Georgia')
   assert.equal(await family(setup,'.idle-player button'),georgia)
   await chooser.press('Enter')
@@ -2428,11 +2429,11 @@ if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
   assert(await chooser.evaluate(el=>document.activeElement===el))
   await chooser.tap()
   await btn(setup,'Яндекс Музыка').tap()
-  await launch.waitFor()
+  await launchService.waitFor()
   await setup.waitForFunction(()=>localStorage.getItem('mockService')==='yandex')
   assert.equal((await calls(setup,'open_streaming_service')).length,0)
   await setup.reload()
-  await launch.click()
+  await launchService.click()
   assert.deepEqual(await calls(setup,'open_streaming_service'),[{service:'yandex'}])
   await btn(setup,'Настройки плеера').click()
   assert.equal(await setup.locator('#player-settings [data-liquid],#player-settings[data-liquid]').count(),0)
@@ -2440,10 +2441,10 @@ if(process.env.VITRA_SPOTIFY_CATALOG_ONLY) {
   assert.equal(await btn(setup,'Яндекс Музыка').getAttribute('aria-pressed'),'true')
   await btn(setup,'Spotify').click()
   await setup.evaluate(()=>{window.launchError=true})
-  await launch.click()
+  await launchService.click()
   await setup.getByText(/Не удалось открыть сервис/).waitFor()
   await setup.evaluate(()=>{window.launchError=false})
-  await launch.click()
+  await launchService.click()
   assert.equal((await calls(setup,'open_streaming_service')).at(-1).service,'spotify')
   assert.equal(await setup.getByRole('alert').count(),0)
   if(process.env.VITRA_PREVIEWS)await setup.screenshot({path:'.tools/idle-selected.png'})

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, FolderOpen, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, FolderOpen, Plus, RotateCcw } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { Switch } from './components/liquid-glass/controls/Switch'
 import { RangeSlider } from './components/liquid-glass/controls/RangeSlider'
 import { bounds, defaults, type Display, fontsFor, native, readNote, report, type Id, type Widget } from './model'
 
+export const AppControls = createContext(false)
 const lavender = '#a38aff'
 const webgl = !!document.createElement('canvas').getContext('webgl2')
 export function preparePlayerSwitches() {
@@ -27,9 +28,10 @@ export function Toggle({
   change: (b: boolean) => void
   disabled?: boolean
 }) {
+  const app = useContext(AppControls)
   return (
     <div className="toggle">
-      {webgl ? (
+      {!app && webgl ? (
         <Switch
           label={label}
           checked={on}
@@ -41,7 +43,7 @@ export function Toggle({
         />
       ) : (
         <label>
-          {label}
+          {app ? <span>{label}</span> : label}
           <input
             type="checkbox"
             role="switch"
@@ -71,13 +73,14 @@ export function Slider({
   unit?: string
   change: (n: number) => void
 }) {
+  const app = useContext(AppControls)
   return (
     <div className="slider">
       <output>
         {value}
         {unit}
       </output>
-      {webgl ? (
+      {!app && webgl ? (
         <RangeSlider
           label={label}
           value={value}
@@ -93,33 +96,38 @@ export function Slider({
       ) : (
         <label>
           {label}
-          <input type="range" min={min} max={max} value={value} onChange={(e) => change(+e.target.value)} />
+          <input
+            type="range"
+            min={min}
+            max={max}
+            value={value}
+            aria-valuetext={value + unit}
+            style={app ? { backgroundSize: ((value - min) / Math.max(1, max - min)) * 100 + '% 4px, 100% 4px' } : undefined}
+            onChange={(e) => change(+e.target.value)}
+          />
         </label>
       )}
     </div>
   )
 }
-const colors = ['#ffffff', '#c3abff', '#90ccff', '#89ebce', '#ffdc99', '#ffa6bd']
+const colors = ['#ffffff', '#a9adb2', '#90ccff', '#89ebce', '#ffdc99', '#ffa6bd']
 export function Inspector({ id, p, edit, locked, display }: { display: Display; id: Id; p: Widget; edit: Edit; locked: boolean }) {
   const original = defaults(id)
   const prism = id === 'clock' && p.face === 'Prism'
   const scale = Math.round((100 * p.w) / original.w)
   const [reset, setReset] = useState(false)
   const timer = useRef<number>(0)
+  useEffect(() => () => clearTimeout(timer.current), [])
   return (
     <aside className="inspector">
       <div className="row">
-        <h2>
-          <SlidersHorizontal size={19} />
-          Оформление
-        </h2>
+        <h2>Оформление</h2>
         <button
           className="icon-btn"
           title="Сбросить оформление"
           aria-label="Сбросить оформление"
           onClick={() => {
-            const { enabled, monitor, centerX, x, y, w, h, file, onlineLyrics, onlineArt, playerGlass, playerIsland, volumeStyle,
-              onboarding, streamingService, lyricsPriority, lyricsTranslation, ...appearance } = original
+            const { panel, transparency, blur, glass, color, font, w, h } = original
             if (prism)
               edit({
                 prismBlur: original.prismBlur,
@@ -128,13 +136,18 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
                 color: original.color,
                 ...(locked ? {} : { h: Math.round(p.w * 1.005) }),
               })
-            else edit({ ...appearance, ...(locked ? {} : { w, h }) })
+            else edit({
+              panel, transparency, blur, glass, color, font,
+              ...(id === 'clock' ? { face: original.face, digitHeight: original.digitHeight } : {}),
+              ...(locked ? {} : { w, h }),
+            })
             setReset(true)
             clearTimeout(timer.current)
             timer.current = window.setTimeout(() => setReset(false), 1150)
           }}
         >
           {reset ? <Check /> : <RotateCcw />}
+          <span>{reset ? 'Сброшено' : 'Сбросить'}</span>
         </button>
       </div>
       {prism ? (
@@ -167,45 +180,28 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
         </div>
       ) : (
         <div className="group">
-          <Toggle label="Подложка" on={p.panel} change={(panel) => edit({ panel })} />
-          {p.panel && (
-            <>
-              <Slider
-                label="Прозрачность"
-                value={p.transparency}
-                change={(transparency) => edit({ transparency })}
-              />
-              <Slider label="Размытие" value={p.blur} max={40} unit=" px" change={(blur) => edit({ blur })} />
-              <Slider label="Интенсивность стекла" value={p.glass} change={(glass) => edit({ glass })} />
-            </>
+          {locked ? (
+            <span>Размер заблокирован в разделе «Рабочий стол».</span>
+          ) : (
+            <Slider
+              label="Размер виджета"
+              value={scale}
+              min={Math.ceil(16400 / original.w)}
+              max={Math.max(scale, 180)}
+              change={(v) =>
+                edit({ w: (original.w * v) / 100, h: (p.h * original.w * v) / 100 / p.w })
+              }
+            />
           )}
         </div>
       )}
       <div className="group">
-        {prism && (
-          <>
-            <Slider
-              label="Прозрачность"
-              max={95}
-              value={p.prismTransparency}
-              change={(prismTransparency) => edit({ prismTransparency })}
-            />
-            <Slider
-              label="Размытие"
-              max={24}
-              unit=" px"
-              value={p.prismBlur}
-              change={(prismBlur) => edit({ prismBlur })}
-            />
-            <Slider label="Блики" value={p.prismRim} change={(prismRim) => edit({ prismRim })} />
-          </>
-        )}
-        <div className={p.face === 'Stretch' ? 'stretch-controls' : ''}>Цвет текста</div>
+        <div>Цвет текста</div>
         <div className="colors">
           {colors.map((c, i) => (
             <button
               key={c}
-              aria-label={['Белый', 'Лавандовый', 'Голубой', 'Мятный', 'Персиковый', 'Розовый'][i]}
+              aria-label={['Белый', 'Серый', 'Голубой', 'Мятный', 'Персиковый', 'Розовый'][i]}
               aria-pressed={p.color === c}
               style={{ background: c }}
               onClick={() => edit({ color: c })}
@@ -213,7 +209,11 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
               {p.color === c && <Check size={15} strokeWidth={3} />}
             </button>
           ))}
-          <label className="spectrum" title="Свой цвет">
+          <label
+            className="spectrum"
+            title="Свой цвет"
+            style={colors.includes(p.color) ? undefined : { background: p.color }}
+          >
             <Plus size={15} />
             <input
               aria-label="Свой цвет"
@@ -244,18 +244,40 @@ export function Inspector({ id, p, edit, locked, display }: { display: Display; 
             </span>
           </label>
         )}
-        {prism ? null : locked ? (
-          <span>Размер заблокирован</span>
+      </div>
+      <div className="group">
+        {prism ? (
+          <>
+            <Slider
+              label="Прозрачность"
+              max={95}
+              value={p.prismTransparency}
+              change={(prismTransparency) => edit({ prismTransparency })}
+            />
+            <Slider
+              label="Размытие"
+              max={24}
+              unit=" px"
+              value={p.prismBlur}
+              change={(prismBlur) => edit({ prismBlur })}
+            />
+            <Slider label="Блики" value={p.prismRim} change={(prismRim) => edit({ prismRim })} />
+          </>
         ) : (
-          <Slider
-            label="Размер виджета"
-            value={scale}
-            min={Math.ceil(16400 / original.w)}
-            max={Math.max(scale, 180)}
-            change={(v) =>
-              edit({ w: (original.w * v) / 100, h: (p.h * original.w * v) / 100 / p.w })
-            }
-          />
+          <>
+            <Toggle label="Стеклянная подложка" on={p.panel} change={(panel) => edit({ panel })} />
+            {p.panel && (
+              <>
+                <Slider
+                  label="Прозрачность"
+                  value={p.transparency}
+                  change={(transparency) => edit({ transparency })}
+                />
+                <Slider label="Размытие" value={p.blur} max={40} unit=" px" change={(blur) => edit({ blur })} />
+                <Slider label="Интенсивность стекла" value={p.glass} change={(glass) => edit({ glass })} />
+              </>
+            )}
+          </>
         )}
       </div>
     </aside>
